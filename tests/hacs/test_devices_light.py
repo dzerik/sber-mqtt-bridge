@@ -53,7 +53,6 @@ class TestLightEntityInit(unittest.TestCase):
         self.assertEqual(entity.entity_id, "light.room")
         self.assertEqual(entity.name, "Room Light")
         self.assertFalse(entity.current_state)
-        self.assertEqual(entity.current_sber_brightness, 0)
         self.assertEqual(entity.supported_color_modes, [])
 
 
@@ -79,13 +78,6 @@ class TestLightFillByHaState(unittest.TestCase):
         entity = LightEntity(ENTITY_DATA)
         entity.fill_by_ha_state(_make_ha_state(state="off"))
         self.assertFalse(entity.current_state)
-
-    def test_fill_none_brightness(self):
-        """None brightness is treated as 0."""
-        entity = LightEntity(ENTITY_DATA)
-        entity.fill_by_ha_state(_make_ha_state(brightness=None))
-        # brightness=0 => sber_brightness should be min (100)
-        self.assertEqual(entity.current_sber_brightness, 100)
 
     def test_fill_none_color_temp(self):
         """None color_temp sets sber_color_temp to None."""
@@ -224,26 +216,32 @@ class TestLightToSberCurrentState(unittest.TestCase):
         self.assertIn("light_colour", keys)
         self.assertIn("light_colour_temp", keys)
 
-    def test_zero_sber_brightness_excluded(self):
-        """Zero sber brightness is excluded from states (requires converter output=0)."""
+    def test_unknown_brightness_is_omitted_until_observed(self):
+        """A bridge starting with the light off must not report a made-up brightness."""
         entity = LightEntity(ENTITY_DATA)
-        entity.fill_by_ha_state(_make_ha_state(state="off", brightness=0))
-        # brightness=0 maps to sber 50 via converter (min), so it IS included.
-        # Force sber brightness to 0 to test the exclusion branch.
-        entity.current_sber_brightness = 0
-        result = entity.to_sber_current_state()
-        states = result["light.room"]["states"]
-        keys = [s["key"] for s in states]
-        self.assertNotIn("light_brightness", keys)
+        entity.fill_by_ha_state(_make_ha_state(state="off", brightness=None))
+        states = {s["key"]: s["value"] for s in entity.to_sber_current_state()["light.room"]["states"]}
+        assert states["on_off"]["bool_value"] is False
+        assert "light_brightness" not in states
 
-    def test_min_brightness_included(self):
-        """HA brightness=0 maps to sber min (50), which is included."""
+    def test_off_updates_keep_last_reported_brightness(self):
+        """A null or absent brightness keeps the last reading across off and on."""
         entity = LightEntity(ENTITY_DATA)
-        entity.fill_by_ha_state(_make_ha_state(state="off", brightness=0))
-        result = entity.to_sber_current_state()
-        states = result["light.room"]["states"]
-        keys = [s["key"] for s in states]
-        self.assertIn("light_brightness", keys)
+        missing = _make_ha_state(state="off")
+        del missing["attributes"]["brightness"]
+        for ha_state, expected in (
+            (_make_ha_state(brightness=138), "533"),
+            (_make_ha_state(state="off", brightness=None), "533"),
+            (missing, "533"),
+            (_make_ha_state(brightness=255), "900"),
+            (_make_ha_state(brightness=0), "100"),
+            (missing, "100"),
+        ):
+            with self.subTest(state=ha_state, expected=expected):
+                entity.fill_by_ha_state(ha_state)
+                states = {s["key"]: s["value"] for s in entity.to_sber_current_state()["light.room"]["states"]}
+                assert states["on_off"]["bool_value"] == (ha_state["state"] == "on")
+                assert states["light_brightness"]["integer_value"] == expected
 
 
 class TestLightProcessCmd(unittest.TestCase):

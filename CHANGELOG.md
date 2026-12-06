@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.60.1b1] - 2026-12-07
+
+### Fixed
+
+- После выключения лампы в Салюте сохраняется последняя известная яркость.
+  Если Home Assistant ещё не сообщал яркость, мост пропускает это поле (#89).
+
 ## [1.60.0] - 2026-11-25
 
 ### Added

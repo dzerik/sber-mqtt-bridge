@@ -81,7 +81,6 @@ class LightEntity(BaseEntity):
             field="_ha_brightness_raw",
             attr_keys=("brightness",),
             parser=_safe_int_parser,
-            default=0,
         ),
         AttrSpec(
             field="hs_color",
@@ -106,8 +105,8 @@ class LightEntity(BaseEntity):
         self.min_mireds: int = 153
         self.supported_color_modes: list[str] = []
         self.current_state: bool = False
-        self._ha_brightness_raw: int = 0
-        self.current_sber_brightness: int = 0
+        self._ha_brightness_raw: int | None = None
+        self.current_sber_brightness: int | None = None
         self.current_sber_color_temp: int | None = 0
         self.current_color_mode: str | None = None
         self.hs_color: list[float] | None = None
@@ -162,8 +161,9 @@ class LightEntity(BaseEntity):
         # Derive on/off state from HA state string
         self.current_state = ha_state.get("state", "off") == "on"
 
-        # Apply LinearConverter to raw brightness → Sber scale
-        self.current_sber_brightness = self.brightness_converter.ha_to_sber(self._ha_brightness_raw)
+        # HA can omit brightness while off. Keep the last reading, including an explicit zero.
+        if self._ha_brightness_raw is not None:
+            self.current_sber_brightness = self.brightness_converter.ha_to_sber(self._ha_brightness_raw)
 
         # Apply LinearConverter to raw color_temp → Sber scale.  Prefer
         # kelvin (authoritative in modern HA) over legacy mireds.
@@ -302,13 +302,11 @@ class LightEntity(BaseEntity):
     def _build_current_state(self) -> dict[str, dict]:
         """Build Sber current state payload with all light attributes.
 
-        Every state-holding feature the lamp declares is reported on every
-        publish — ``light_colour``, ``light_colour_temp`` and ``light_mode``
-        included, and in the off state too.  Sber answers a
-        ``down/status_request`` with this very payload and requires it to
-        carry all declared functions, while HA only ever exposes the
-        currently active channel, so the latched values from
-        :meth:`_remember_last_known` fill the gaps (issue #63).  Keys the
+        A reply to ``down/status_request`` includes the last known brightness,
+        even while the lamp is off. Until HA first reports brightness, the
+        reply omits it (issue #89). HA exposes only the active colour channel,
+        so :meth:`_remember_last_known` retains values for ``light_colour``,
+        ``light_colour_temp`` and ``light_mode`` (issue #63). Keys the
         lamp does not declare are dropped by
         :meth:`~.base_entity.BaseEntity._filter_undeclared_states`, so a
         CCT-only lamp still never publishes ``light_colour``.
@@ -323,7 +321,7 @@ class LightEntity(BaseEntity):
             make_state(SberFeature.ON_OFF, make_bool_value(self.current_state)),
         ]
 
-        if self.current_sber_brightness != 0:
+        if self.current_sber_brightness is not None:
             states.append(make_state(SberFeature.LIGHT_BRIGHTNESS, make_integer_value(self.current_sber_brightness)))
 
         colour_value = self._last_known_colour_value()

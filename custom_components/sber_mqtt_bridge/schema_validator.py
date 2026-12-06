@@ -243,22 +243,13 @@ exactly as designed.  So they are exempt from the
 ``declared_not_published`` check, and only from that one: their type,
 vocabulary and category membership are still validated normally."""
 
-OFF_SILENT_FEATURES: frozenset[str] = frozenset({"hvac_work_mode", "hvac_thermostat_mode"})
-"""Mode features a switched-off appliance has nothing to say about.
+OFF_SILENT_FEATURES: frozenset[str] = frozenset({"hvac_work_mode", "hvac_thermostat_mode", "light_brightness"})
+"""Features that may have no reading when the device reports power off.
 
-Both vocabularies describe how the device *works* and neither contains
-an "off" value: ``hvac_work_mode`` offers cooling / heating /
-ventilation / dehumidification and friends, ``hvac_thermostat_mode``
-offers heating / cooling / auto and friends.  Sber carries the on/off
-distinction in ``on_off`` instead, so an appliance that is off can only
-either stay silent or invent a mode it is not in.  The bridge stays
-silent (see :meth:`~.devices.climate.ClimateEntity._state_work_mode_with_presets`),
-and demanding a value here would put a warning on every switched-off air
-conditioner — a device behaving exactly as designed.
-
-The exemption is narrow on purpose: it applies only while the publish
-itself says ``on_off`` is ``false``.  A running appliance that omits its
-work mode is still reported.
+HVAC mode vocabularies have no off value. Home Assistant can also omit
+brightness when a lamp is off. Until the first reading, the bridge has
+no brightness to publish. A running device still needs to report these
+features if its model declares them.
 """
 
 

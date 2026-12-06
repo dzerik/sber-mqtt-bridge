@@ -282,6 +282,17 @@ class TestDeclaredButNotPublished:
         # предупреждение, а не ошибка.
         assert issues[0].severity == "warning"
 
+    def test_off_light_can_omit_unknown_brightness(self) -> None:
+        """On cold start HA may have no brightness reading for a switched-off light."""
+        issues = validate_publish(
+            entity_id="light.x",
+            category="light",
+            states=[_state("online", "BOOL", bool_value=True), _state("on_off", "BOOL", bool_value=False)],
+            declared_features=["online", "on_off", "light_brightness"],
+            check_completeness=True,
+        )
+        assert issues == []
+
     def test_check_is_opt_in(self) -> None:
         """Без явного запроса проверка не работает — частичный push легален.
 

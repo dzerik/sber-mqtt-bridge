@@ -585,7 +585,7 @@ class TestDeclaredFeatureFilterSemantics:
 
     def test_user_added_feature_lets_its_state_through(self) -> None:
         """The filter reads the *final* list, so ``sber_features_add`` re-opens a key."""
-        lamp = _light("light.plain", ["onoff"])
+        lamp = _light("light.plain", ["onoff"], extra_attrs={"brightness": 138})
         lamp.extra_features = ["light_brightness"]
         assert "light_brightness" in _published_keys(lamp)
 
@@ -612,7 +612,7 @@ class TestDeclaredFeatureFilterSemantics:
 
     def test_dropped_key_is_logged_once_at_debug(self, caplog: pytest.LogCaptureFixture) -> None:
         """DEBUG visibility without per-publish log spam."""
-        lamp = _light("light.plain", ["onoff"])
+        lamp = _light("light.plain", ["onoff"], extra_attrs={"brightness": 138})
         with caplog.at_level(logging.DEBUG, logger=_BASE_ENTITY_LOGGER):
             lamp.to_sber_current_state()
             lamp.to_sber_current_state()
