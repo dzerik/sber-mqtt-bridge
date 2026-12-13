@@ -13,6 +13,7 @@ v1.26.0.  See ``docs/DEVICE_WIZARD_PLAN.md`` for the full design.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -49,9 +50,13 @@ from .devices.water_leak_sensor import WaterLeakSensorEntity
 from .devices.window_blind import WindowBlindEntity
 
 if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
     from homeassistant.helpers import entity_registry as er
 
 _LOGGER = logging.getLogger(__name__)
+
+_RADIATOR_MODEL = re.compile(r"(?<![a-z])trv(?:zbt?)?(?![a-z])|\bradiator valve\b", re.IGNORECASE)
+"""Valve markers in manufacturer model metadata, including TRVZB and TRV-ZBT."""
 
 
 # ---------------------------------------------------------------------------
@@ -209,18 +214,21 @@ CATEGORY_DOMAIN_MAP: dict[str, CategorySpec] = {
         cls=HvacRadiatorEntity,
         domains=("climate",),
         device_classes=("radiator",),
+        fallback_when_no_device_class=True,
         preferred_rank=3,
     ),
     "hvac_heater": CategorySpec(
         cls=HvacHeaterEntity,
         domains=("climate",),
         device_classes=("heater",),
+        fallback_when_no_device_class=True,
         preferred_rank=4,
     ),
     "hvac_underfloor_heating": CategorySpec(
         cls=HvacUnderfloorEntity,
         domains=("climate",),
         device_classes=("underfloor", "underfloor_heating"),
+        fallback_when_no_device_class=True,
         preferred_rank=5,
     ),
     "hvac_ac": CategorySpec(
@@ -510,9 +518,9 @@ def categories_for_domain(
 ) -> list[str]:
     """Return all Sber categories matching the given HA ``(domain, device_class)``.
 
-    Result is sorted by :attr:`CategorySpec.preferred_rank` ascending — so
-    the first item is the auto-detected category, subsequent items are
-    alternatives the user could pick.
+    The first item is the automatic choice. Alternatives follow in
+    preferred-rank order. A classless climate keeps its generic default
+    unless the registry identifies a thermostatic radiator valve.
 
     Args:
         domain: HA entity domain (e.g. ``"light"``, ``"sensor"``).
@@ -522,7 +530,10 @@ def categories_for_domain(
         List of Sber category IDs.  Empty when no category matches.
     """
     matches = [(category, spec) for category, spec in CATEGORY_DOMAIN_MAP.items() if spec.matches(domain, device_class)]
-    matches.sort(key=lambda pair: pair[1].preferred_rank)
+    # The generic AC match stays ahead of manual heating alternatives
+    # until there is evidence of a more specific device class.
+    generic_climate = domain == "climate" and not device_class
+    matches.sort(key=lambda pair: (generic_climate and pair[1].device_classes is not None, pair[1].preferred_rank))
     return [category for category, _ in matches]
 
 
@@ -590,6 +601,41 @@ def create_sber_entity(
     return entity
 
 
+def climate_device_class(hass: HomeAssistant, entry: er.RegistryEntry) -> str:
+    """Resolve the climate class for automatic selection, including classless TRVs.
+
+    Args:
+        hass: Home Assistant instance owning the device registry.
+        entry: Climate entity being classified.
+
+    Returns:
+        The declared class, a model-supported radiator hint, or an empty string.
+    """
+    from homeassistant.helpers import device_registry as dr
+
+    declared = entry.device_class or entry.original_device_class
+    if declared or not entry.device_id:
+        return declared or ""
+
+    # HA persists supported modes in the registry, even before the first
+    # state after a restart. Never infer the device type from its current mode.
+    modes = (entry.capabilities or {}).get("hvac_modes")
+    if not modes:
+        state = hass.states.get(entry.entity_id)
+        modes = state.attributes.get("hvac_modes") if state is not None else None
+    if not isinstance(modes, (list, tuple)) or "heat" not in modes:
+        return ""
+    if any(mode not in ("heat", "off", "auto") for mode in modes):
+        return ""
+
+    device = dr.async_get(hass).async_get(entry.device_id)
+    if device is not None:
+        for model in (device.model_id, device.model):
+            if isinstance(model, str) and _RADIATOR_MODEL.search(model):
+                return "radiator"
+    return ""
+
+
 def build_probe_entity_data(entry: er.RegistryEntry) -> dict[str, Any]:
     """Build the ``entity_data`` dict for a throw-away (probe) Sber entity.
 
@@ -626,6 +672,8 @@ def build_probe_entity_data(entry: er.RegistryEntry) -> dict[str, Any]:
 def build_probe_entity(
     entry: er.RegistryEntry,
     sber_category: str | None = None,
+    *,
+    hass: HomeAssistant | None = None,
 ) -> BaseEntity | None:
     """Create a throw-away Sber entity from an HA registry entry.
 
@@ -637,8 +685,12 @@ def build_probe_entity(
         entry: HA entity-registry entry to promote.
         sber_category: Optional explicit category override; when ``None``
             the category is auto-detected from domain/device_class.
+        hass: Provide registry and state data for automatic climate detection.
 
     Returns:
         The probe entity, or ``None`` when no Sber category matches.
     """
-    return create_sber_entity(entry.entity_id, build_probe_entity_data(entry), sber_category)
+    data = build_probe_entity_data(entry)
+    if hass is not None and entry.domain == "climate" and not sber_category:
+        data["original_device_class"] = climate_device_class(hass, entry)
+    return create_sber_entity(entry.entity_id, data, sber_category)

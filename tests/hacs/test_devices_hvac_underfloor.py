@@ -25,9 +25,11 @@ class TestHvacUnderfloorCreate(unittest.TestCase):
         self.assertEqual(entity.category, "hvac_underfloor_heating")
 
     def test_temp_defaults(self):
+        """Without limits, the exported model must cover normal room setpoints."""
         entity = HvacUnderfloorEntity(ENTITY_DATA)
-        self.assertEqual(entity.min_temp, 25.0)
-        self.assertEqual(entity.max_temp, 50.0)
+        entity.fill_by_ha_state(_make_ha_state())
+        declared = entity.to_sber_state()["model"]["allowed_values"]["hvac_temp_set"]
+        self.assertEqual(declared["integer_values"], {"min": "5", "max": "50", "step": "1"})
 
     def test_inherits_climate(self):
         from custom_components.sber_mqtt_bridge.devices.climate import ClimateEntity

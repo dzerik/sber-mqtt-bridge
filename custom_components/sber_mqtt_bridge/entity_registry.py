@@ -33,7 +33,7 @@ from .const import (
 )
 from .custom_capabilities import get_custom_config
 from .devices.base_entity import BaseEntity, DeviceData
-from .sber_entity_map import create_sber_entity
+from .sber_entity_map import climate_device_class, create_sber_entity
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -205,7 +205,7 @@ class SberEntityLoader:
                 continue
 
             entity_area = area_reg.async_get_area(entry.area_id) if entry.area_id else None
-            entity_data = {
+            entity_data: dict[str, object] = {
                 "entity_id": entry.entity_id,
                 "area_id": entity_area.name if entity_area else "",
                 "device_id": entry.device_id,
@@ -226,6 +226,10 @@ class SberEntityLoader:
                 sber_category = yaml_cfg.sber_type
                 _LOGGER.debug("YAML sber_type override for %s: %s", entity_id, sber_category)
 
+            if entry.domain == "climate":
+                entity_data["capabilities"] = entry.capabilities
+                if not sber_category:
+                    entity_data["original_device_class"] = climate_device_class(self._hass, entry)
             sber_entity = create_sber_entity(entity_id, entity_data, sber_category=sber_category)
             if sber_entity is None:
                 continue

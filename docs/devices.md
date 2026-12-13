@@ -15,9 +15,9 @@
 | `cover` | -- | curtain | CurtainEntity | Открыть/закрыть/стоп, позиция 0-100% | -- |
 | `cover` | `blind` / `shade` | window_blind | WindowBlindEntity | Открыть/закрыть/стоп, позиция 0-100% | -- |
 | `climate` | -- | hvac_ac | ClimateEntity | Вкл/выкл, температура, вентилятор, качание, режим HVAC | temperature |
-| `climate` | `radiator` | hvac_radiator | HvacRadiatorEntity | Вкл/выкл, температура (25-40 C) | -- |
-| `climate` | `heater` | hvac_heater | HvacHeaterEntity | Обогреватель | -- |
-| `climate` | -- | hvac_underfloor_heating | HvacUnderfloorHeatingEntity | Тёплый пол | -- |
+| `climate` | `radiator` | hvac_radiator | HvacRadiatorEntity | Вкл/выкл, текущая и целевая температура | temperature |
+| `climate` | `heater` | hvac_heater | HvacHeaterEntity | Обогреватель, настройка температуры | temperature |
+| `climate` | `underfloor` / `underfloor_heating` | hvac_underfloor_heating | HvacUnderfloorEntity | Тёплый пол, настройка температуры | temperature |
 | `sensor` | `temperature` | sensor_temp | SensorTempEntity | Показания температуры (точность 0.1 C) | battery, signal_strength, humidity |
 | `sensor` | `humidity` | sensor_humidity | HumiditySensorEntity | Показания влажности (0-100%) | battery, signal_strength, temperature |
 | `binary_sensor` | `motion` / `occupancy` / `presence` | sensor_pir | MotionSensorEntity | Обнаружение движения | battery, signal_strength |
@@ -76,7 +76,16 @@
 
 ## Климат (climate)
 
-**Категория Sber**: `hvac_ac` / `hvac_radiator`
+**Термоголовки и отопление.** Если у сущности `climate` нет `device_class`, в мастере можно
+выбрать **Radiator**, **Heater** или **Underfloor heating**. Для уже добавленной термоголовки
+смените категорию на `hvac_radiator` в настройках сущности. После смены проверьте комнату
+и сценарии в Салюте.
+
+В режиме **Auto** мост распознаёт термоголовку по обозначению TRV или Radiator Valve в модели
+и поддержке отопления без охлаждения. При неоднозначных данных остаётся **Air conditioner**.
+Для SONOFF TRV-ZBT с шагом 0,5 °C в HA доступны 5–30 °C с шагом 1 °C в Салюте.
+[Целевая температура в протоколе Сбера](https://developers.sber.ru/docs/ru/smarthome/c2c/hvac_temp_set)
+задаётся в целых градусах.
 
 ### Кондиционер (hvac_ac)
 
@@ -91,7 +100,13 @@
 ### Радиатор (hvac_radiator)
 
 - **on_off** -- включение/выключение
-- **temperature** -- целевая температура (диапазон 25-40 C по умолчанию)
+- **temperature** — фактическая температура
+- **hvac_temp_set** — целевая температура
+
+Для радиатора, обогревателя и тёплого пола мост использует границы и шаг HA в пределах 5–50 °C.
+Например, при диапазоне 5–30 °C и шаге 2 °C доступны 5, 7, 9 и далее до 29 °C.
+Если в диапазоне нет двух доступных целых значений, мост сохраняет управление питанием
+и пропускает настройку температуры.
 
 ## Датчики
 
