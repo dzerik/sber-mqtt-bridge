@@ -17,7 +17,7 @@ class HvacUnderfloorEntity(ClimateEntity):
 
     Inherits climate behavior but registers under the Sber
     'hvac_underfloor_heating' category with underfloor-appropriate
-    temperature defaults (25-50 C).
+    temperature defaults (5-50 C).
 
     Per Sber spec, underfloor heating uses ``hvac_thermostat_mode`` (NOT ``hvac_work_mode``).
     Fan and swing features are disabled.
@@ -37,7 +37,6 @@ class HvacUnderfloorEntity(ClimateEntity):
         super().__init__(
             entity_data,
             category=HVAC_UNDERFLOOR_CATEGORY,
-            min_temp=25.0,
+            min_temp=5.0,
             max_temp=50.0,
-            temp_step=5,
         )

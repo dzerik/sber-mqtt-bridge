@@ -40,6 +40,7 @@ from .sber_entity_map import (
     CATEGORY_DOMAIN_MAP,
     CategorySpec,
     categories_for_domain,
+    climate_device_class,
     create_sber_entity,
 )
 
@@ -824,7 +825,8 @@ class HaDeviceGrouper:
         # hasn't specified one (e.g. UNSUPPORTED entities).
         auto_category = sber_category
         if auto_category is None:
-            matches = categories_for_domain(entry.domain, effective_device_class(entry))
+            dc = climate_device_class(self._hass, entry) if entry.domain == "climate" else effective_device_class(entry)
+            matches = categories_for_domain(entry.domain, dc)
             auto_category = matches[0] if matches else None
 
         return GroupedEntity(

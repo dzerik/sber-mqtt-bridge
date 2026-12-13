@@ -1111,6 +1111,114 @@ class TestHvacRadiatorCompliance:
         _assert_all_integer_values_are_strings(states)
 
 
+class TestHeatingSetpoints:
+    """The exported model, live setpoint and command must agree on whole degrees (#92)."""
+
+    @pytest.mark.parametrize("factory", [HvacRadiatorEntity, HvacHeaterEntity, HvacUnderfloorEntity])
+    @pytest.mark.parametrize(
+        ("minimum", "maximum", "step", "target", "expected", "reported"),
+        [
+            (5, 30, 0.5, 21.5, ("5", "30", "1"), "22"),
+            (5, 30, 2, 24.7, ("5", "29", "2"), "25"),
+            (5.5, 30.5, 0.5, 31, ("6", "30", "1"), "30"),
+            (4, 55, 2, 4, ("6", "50", "2"), "6"),
+            (5, 30, 1.5, 22.9, ("5", "29", "3"), "23"),
+            (5, 30, None, 21, ("5", "30", "1"), "21"),
+        ],
+    )
+    def test_allowed_values_and_state(self, factory, minimum, maximum, step, target, expected, reported):
+        """Export only whole setpoints on the HA grid inside Sber's documented range."""
+        entity = factory({"entity_id": "climate.heat", "name": "Heat"})
+        attrs = {"min_temp": minimum, "max_temp": maximum, "temperature": target}
+        if step is not None:
+            attrs["target_temp_step"] = step
+        entity.fill_by_ha_state({"state": "heat", "attributes": attrs})
+        model = entity.to_sber_state()["model"]
+        low, high, increment = expected
+        assert model["allowed_values"]["hvac_temp_set"] == {
+            "type": "INTEGER",
+            "integer_values": {"min": low, "max": high, "step": increment},
+        }
+        states = entity.to_sber_current_state()["climate.heat"]["states"]
+        assert next(s["value"] for s in states if s["key"] == "hvac_temp_set") == {
+            "type": "INTEGER",
+            "integer_value": reported,
+        }
+
+    @pytest.mark.parametrize("bad_step", [None, "bad", 0, -1, True, float("nan"), float("inf")])
+    def test_partial_update_preserves_step(self, bad_step):
+        """Missing or unusable state attributes must not silently change the exported grid."""
+        entity = HvacRadiatorEntity({"entity_id": "climate.heat", "name": "Heat"})
+        entity.fill_by_ha_state(
+            {
+                "state": "heat",
+                "attributes": {
+                    "min_temp": 6,
+                    "max_temp": 30,
+                    "target_temp_step": 2,
+                },
+            }
+        )
+        entity.fill_by_ha_state({"state": "off", "attributes": {"target_temp_step": bad_step}})
+        assert entity.to_sber_state()["model"]["allowed_values"]["hvac_temp_set"]["integer_values"] == {
+            "min": "6",
+            "max": "30",
+            "step": "2",
+        }
+
+    def test_valve_command_respects_declared_grid(self):
+        """Reject impossible setpoints instead of passing them to a heating device."""
+        entity = HvacRadiatorEntity({"entity_id": "climate.heat", "name": "Heat"})
+        entity.fill_by_ha_state(
+            {
+                "state": "heat",
+                "attributes": {
+                    "min_temp": 5,
+                    "max_temp": 30,
+                    "target_temp_step": 2,
+                    "temperature": 21,
+                },
+            }
+        )
+        for temp in (3, 20, 21.5, 31):
+            assert not entity.process_cmd({"states": [{"key": "hvac_temp_set", "value": {"integer_value": temp}}]})
+        command = entity.process_cmd({"states": [{"key": "hvac_temp_set", "value": {"integer_value": "23"}}]})
+        assert command[0]["url"]["service_data"]["temperature"] == 23
+
+    @pytest.mark.parametrize("factory", [HvacRadiatorEntity, HvacHeaterEntity, HvacUnderfloorEntity])
+    def test_room_temperature_without_explicit_limits(self, factory):
+        """Example limits must not raise a reported room setpoint to 25 °C."""
+        entity = factory({"entity_id": "climate.room", "name": "Room"})
+        entity.fill_by_ha_state({"state": "heat", "attributes": {"temperature": 21}})
+        states = entity.to_sber_current_state()["climate.room"]["states"]
+        assert next(s["value"]["integer_value"] for s in states if s["key"] == "hvac_temp_set") == "21"
+        command = entity.process_cmd({"states": [{"key": "hvac_temp_set", "value": {"integer_value": "24"}}]})
+        assert command[0]["url"]["service_data"]["temperature"] == 24
+
+    @pytest.mark.parametrize(("minimum", "maximum", "step"), [(5.5, 29.5, 1), (60, 70, 1), (20.1, 20.4, 0.1)])
+    def test_no_whole_setpoints_keeps_on_off_only(self, minimum, maximum, step):
+        """No valid integer command must not widen a heating device to the entire Sber range."""
+        valve = HvacRadiatorEntity({"entity_id": "climate.heat", "name": "Heat"})
+        valve.fill_by_ha_state(
+            {
+                "state": "heat",
+                "attributes": {
+                    "min_temp": minimum,
+                    "max_temp": maximum,
+                    "target_temp_step": step,
+                    "temperature": minimum,
+                },
+            }
+        )
+        model = valve.to_sber_state()["model"]
+        assert "on_off" in model["features"]
+        assert "hvac_temp_set" not in model["features"]
+        assert "hvac_temp_set" not in model.get("allowed_values", {})
+        states = valve.to_sber_current_state()["climate.heat"]["states"]
+        assert "hvac_temp_set" not in {s["key"] for s in states}
+        assert not valve.process_cmd({"states": [{"key": "hvac_temp_set", "value": {"integer_value": "22"}}]})
+
+
 class TestHvacHeaterCompliance:
     """Sber C2C compliance tests for HvacHeaterEntity (category: hvac_heater)."""
 

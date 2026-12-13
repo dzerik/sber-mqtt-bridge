@@ -31,6 +31,7 @@ from ..sber_entity_map import (
     CATEGORY_DOMAIN_MAP,
     CATEGORY_GROUPS,
     CATEGORY_UI_META,
+    climate_device_class,
     create_sber_entity,
 )
 from ._common import (
@@ -459,7 +460,11 @@ async def ws_suggest_links(
             entity_id,
             {
                 "entity_id": entity_id,
-                "original_device_class": effective_device_class(primary_entry),
+                "original_device_class": (
+                    climate_device_class(hass, primary_entry)
+                    if primary_entry.domain == "climate"
+                    else effective_device_class(primary_entry)
+                ),
             },
         )
         primary_category = sber.category if sber is not None else ""

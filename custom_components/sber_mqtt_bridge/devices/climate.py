@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import ClassVar
 
 from ..sber_constants import SberFeature, SberValueType
@@ -158,6 +158,14 @@ def _finite_float_parser(value: object) -> float | None:
     if parsed is not None and math.isfinite(parsed):
         return parsed
     return None
+
+
+def _parse_target_step(value: object) -> float | None:
+    """Ignore invalid increments, retaining the last usable capability."""
+    if isinstance(value, bool):
+        return None
+    step = _safe_float_parser(value)
+    return step if step is not None and step > 0 else None
 
 
 def _safe_bool_or_none(value: object) -> bool | None:
@@ -316,6 +324,12 @@ class ClimateEntity(BaseEntity):
             preserve_on_missing=True,
         ),
         AttrSpec(
+            field="_target_temp_step",
+            attr_keys=("target_temp_step",),
+            parser=_parse_target_step,
+            preserve_on_missing=True,
+        ),
+        AttrSpec(
             field="max_temp",
             attr_keys=("max_temp",),
             parser=_safe_float_parser,
@@ -368,6 +382,7 @@ class ClimateEntity(BaseEntity):
         """
         super().__init__(category, entity_data)
         self.temp_step = temp_step
+        self._target_temp_step: float | None = None
         self.current_state = False
         self.temperature = None
         self.target_temperature = None
@@ -388,6 +403,12 @@ class ClimateEntity(BaseEntity):
         self._preset_mode: str | None = None
         self._preset_modes: list[str] = []
         self._child_lock: bool | None = None
+
+        # A partial state during startup may lack the registry's limits.
+        # Seed only capabilities, without marking the device ready/online.
+        capabilities = entity_data.get("capabilities")
+        if self.category in self._HEATING_CATEGORIES and isinstance(capabilities, Mapping):
+            self._apply_attr_specs({key: capabilities.get(key) for key in ("min_temp", "max_temp", "target_temp_step")})
 
     def fill_by_ha_state(self, ha_state: dict) -> None:
         """Parse HA state and update all climate attributes.
@@ -437,7 +458,9 @@ class ClimateEntity(BaseEntity):
         Returns:
             List of Sber feature strings supported by this entity.
         """
-        features = [*super()._create_features_list(), "on_off", "temperature", "hvac_temp_set"]
+        features = [*super()._create_features_list(), "on_off", "temperature"]
+        if self._temp_set_grid() is not None:
+            features.append("hvac_temp_set")
         if self._supports_swing and (self._mapped_swing_values() or self._uses_horizontal_swing):
             features.append("hvac_air_flow_direction")
         if self._supports_fan and self._mapped_fan_values():
@@ -451,6 +474,9 @@ class ClimateEntity(BaseEntity):
         if self._has_night_mode and self.category in self._NIGHT_MODE_CATEGORIES:
             features.append("hvac_night_mode")
         return features
+
+    _HEATING_CATEGORIES = frozenset({"hvac_radiator", "hvac_heater", "hvac_underfloor_heating"})
+    """Climate devices with an optional, whole-degree heating setpoint."""
 
     _NIGHT_MODE_CATEGORIES = frozenset({"hvac_ac"})
     """Sber climate categories whose spec includes ``hvac_night_mode``."""
@@ -569,13 +595,16 @@ class ClimateEntity(BaseEntity):
                 "type": "ENUM",
                 "enum_values": {"values": sber_thermo},
             }
-        low, high = self._temp_set_bounds()
+        grid = self._temp_set_grid()
+        if grid is None:
+            return allowed
+        low, high, step = grid
         allowed["hvac_temp_set"] = {
             "type": "INTEGER",
             "integer_values": {
                 "min": str(low),
                 "max": str(high),
-                "step": str(self.temp_step),
+                "step": str(step),
             },
         }
         return allowed
@@ -596,6 +625,31 @@ class ClimateEntity(BaseEntity):
             ``(min, max)`` in whole degrees, inside the documented range.
         """
         return documented_integer_bounds(self.category, "hvac_temp_set", self.min_temp, self.max_temp)
+
+    def _temp_set_grid(self) -> tuple[int, int, int] | None:
+        """Return the common integer setpoints for the model, state and commands.
+
+        Returns:
+            Inclusive minimum, maximum and increment. Heating categories
+            may omit the optional setpoint when no adjustment is possible.
+        """
+        low, high = self._temp_set_bounds()
+        if self.category not in self._HEATING_CATEGORIES:
+            return low, high, self.temp_step
+
+        # The documented range is at most 46 whole degrees. Check those
+        # degrees against HA's original origin, even when Sber clips it.
+        # For example 5 + n * 1.5 permits 5, 8, 11, ... but not 6 or 7.
+        step = self._target_temp_step
+        points = [
+            degree
+            for degree in range(low, high + 1)
+            if self.min_temp <= degree <= self.max_temp
+            and (step is None or abs(math.remainder(degree - self.min_temp, step)) < 1e-7)
+        ]
+        if len(points) < 2:
+            return None
+        return points[0], points[-1], points[1] - points[0]
 
     def _build_current_state(self) -> dict[str, dict]:
         """Build Sber current state payload with all climate attributes.
@@ -627,24 +681,25 @@ class ClimateEntity(BaseEntity):
     def _state_temperature(self) -> list:
         """Build temperature + hvac_temp_set state entries.
 
-        ``hvac_temp_set`` is declared unconditionally by every climate
-        class and is obligatory for ``hvac_ac``, so it is always
-        published: an entity whose HA setpoint is unknown (off, fan-only,
-        or simply no ``TARGET_TEMPERATURE`` support) used to publish
-        without it and Sber silently dropped the whole device.
-
-        The setpoint is clamped into the very range the model declares in
-        ``allowed_values``: a 60 °C HA setpoint on a category documented
-        up to 50 is not something the cloud promises to handle, and a
-        value outside a device's own declared range is worse still.
+        Keep the obligatory AC setpoint even when HA has no current
+        target. For heaters use the nearest advertised whole degree,
+        omitting the optional setpoint if the device has no usable grid.
         """
         out: list = []
         if self.temperature is not None and math.isfinite(self.temperature):
             out.append(make_state(SberFeature.TEMPERATURE, make_integer_value(int(self.temperature * 10))))
+        grid = self._temp_set_grid()
+        if grid is None:
+            return out
         target = self.target_temperature
         if target is None:
             target = self._fallback_target_temperature()
-        out.append(make_state(SberFeature.HVAC_TEMP_SET, make_integer_value(round(self._clamp_temp_set(target)))))
+        low, high, step = grid
+        target = clamp_to_bounds(target, (low, high))
+        value = round(target)
+        if self.category in self._HEATING_CATEGORIES and step > 1:
+            value = low + round((target - low) / step) * step
+        out.append(make_state(SberFeature.HVAC_TEMP_SET, make_integer_value(value)))
         return out
 
     def _clamp_temp_set(self, temperature: float) -> float:
@@ -818,6 +873,13 @@ class ClimateEntity(BaseEntity):
         temp = _safe_float_parser(value.get("integer_value"))
         if temp is None:
             return []
+        if self.category in self._HEATING_CATEGORIES:
+            grid = self._temp_set_grid()
+            if grid is None:
+                return []
+            low, high, step = grid
+            if not low <= temp <= high or (temp - low) % step:
+                return []
         domain = self.get_entity_domain()
         if self._target_is_range and self._target_temp_high is not None and self._target_temp_low is not None:
             midpoint = (self._target_temp_high + self._target_temp_low) / 2

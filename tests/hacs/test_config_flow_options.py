@@ -570,6 +570,33 @@ async def test_preview_renders_category_labels_per_entity(hass: HomeAssistant, n
     assert "**Exposed: 4 entities**" in summary
 
 
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("model_id", ["TRVZB", "TRV-ZBT"])
+async def test_auto_preview_recognizes_radiator_model_id(hass: HomeAssistant, no_real_setup, model_id: str) -> None:
+    """Preview and summary must agree with the running bridge before live state arrives."""
+    owner = MockConfigEntry(domain="mqtt")
+    owner.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=owner.entry_id,
+        identifiers={("mqtt", "trv")},
+        model_id=model_id,
+        name="Bedroom",
+    )
+    valve = er.async_get(hass).async_get_or_create(
+        "climate",
+        "mqtt",
+        "valve",
+        config_entry=owner,
+        device_id=device.id,
+        capabilities={"hvac_modes": ["off", "auto", "heat"]},
+    )
+    entry = _add_entry(hass, {CONF_EXPOSED_ENTITIES: [valve.entity_id]})
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert "Radiator: 1" in result["description_placeholders"]["entity_summary"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"action": "preview"})
+    assert "**Radiator** (1)" in result["description_placeholders"]["preview"]
+
+
 # ---------------------------------------------------------------------------
 # Options Flow — every branch a user can reach
 # ---------------------------------------------------------------------------

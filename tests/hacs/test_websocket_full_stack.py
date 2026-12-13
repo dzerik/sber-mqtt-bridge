@@ -693,6 +693,187 @@ class TestDevicesGroupedModule:
         assert result == {"candidates": [], "allowed_roles": [], "category": ""}
 
 
+class TestHeatingWizard:
+    """Exercise classless thermostats through HA registries, WebSocket and the running bridge."""
+
+    @pytest.mark.parametrize("category", ["hvac_radiator", "hvac_heater", "hvac_underfloor_heating"])
+    async def test_manual_category_survives_reload(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry, category: str
+    ) -> None:
+        """Both listing and add must accept a climate with no declared class (#92)."""
+        owner = MockConfigEntry(domain="mqtt")
+        owner.add_to_hass(hass)
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=owner.entry_id,
+            identifiers={("mqtt", "valve")},
+            model_id="TRV-ZBT",
+            name="SONOFF",
+        )
+        valve = (
+            er.async_get(hass)
+            .async_get_or_create(
+                "climate",
+                "mqtt",
+                "valve",
+                config_entry=owner,
+                device_id=device.id,
+                capabilities={"hvac_modes": ["off", "auto", "heat"]},
+            )
+            .entity_id
+        )
+        hass.states.async_set(
+            valve,
+            "heat",
+            {
+                "temperature": 21.5,
+                "min_temp": 5,
+                "max_temp": 30,
+                "target_temp_step": 0.5,
+                "hvac_modes": ["off", "auto", "heat"],
+            },
+        )
+        result = await ok(admin, "list_devices_for_category", category=category)
+        assert [d["primary"]["entity_id"] for d in result["devices"]] == [valve]
+        await ok(
+            admin,
+            "add_ha_device",
+            device_id=device.id,
+            primary_entity_id=valve,
+            category=category,
+            name="Батарея",
+            room="Спальня",
+        )
+        await hass.async_block_till_done()
+        assert entry.options[CONF_ENTITY_TYPE_OVERRIDES][valve] == category
+        assert entry.runtime_data.bridge.entities[valve].category == category
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        bridge = entry.runtime_data.bridge
+        assert set(bridge.entities) == {LAMP, valve}
+        assert bridge.redefinitions[valve]["room"] == "Спальня"
+        model = bridge.entities[valve].to_sber_state()["model"]
+        assert model["category"] == category
+        assert model["allowed_values"]["hvac_temp_set"]["integer_values"] == {
+            "min": "5",
+            "max": "30",
+            "step": "1",
+        }
+
+    async def test_manual_orphan_and_rejected_mismatch(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        """An orphan can be selected. A declared heater and a lamp cannot pass as radiators."""
+        reg = er.async_get(hass)
+        orphan = reg.async_get_or_create("climate", "test_devices", "orphan").entity_id
+        heater = reg.async_get_or_create("climate", "test_devices", "heater", original_device_class="heater").entity_id
+        result = await ok(admin, "list_devices_for_category", category="hvac_radiator")
+        assert [d["primary"]["entity_id"] for d in result["devices"]] == [orphan]
+        for eid in (heater, LAMP):
+            rejected = await call(
+                admin,
+                "add_ha_device",
+                primary_entity_id=eid,
+                category="hvac_radiator",
+                device_id=reg.async_get(eid).device_id or eid,
+                name="Батарея",
+            )
+            assert rejected["error"]["code"] == "primary_category_mismatch"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        await ok(
+            admin, "add_ha_device", primary_entity_id=orphan, category="hvac_radiator", device_id=orphan, name="Батарея"
+        )
+        await hass.async_block_till_done()
+        assert entry.runtime_data.bridge.entities[orphan].category == "hvac_radiator"
+
+    async def test_auto_uses_registered_capabilities_before_state_and_respects_override(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        """TRV model and heating evidence must agree. Auto may never override manual AC."""
+        owner = MockConfigEntry(domain="mqtt")
+        owner.add_to_hass(hass)
+        expected = {}
+        for uid, model, modes, category in (
+            ("valve", "TRV-ZBT", ["off", "heat", "auto"], "hvac_radiator"),
+            ("other", "Thermostatic Radiator Valve", ["off", "heat"], "hvac_radiator"),
+            ("generic", "Thermostat", ["off", "heat"], "hvac_ac"),
+            ("cooling", "TRV-ZBT", ["heat", "cool"], "hvac_ac"),
+            ("unknown", "TRV-ZBT", [], "hvac_ac"),
+        ):
+            dev = dr.async_get(hass).async_get_or_create(
+                config_entry_id=owner.entry_id,
+                identifiers={("mqtt", uid)},
+                model=model,
+                name=uid,
+            )
+            eid = (
+                er.async_get(hass)
+                .async_get_or_create(
+                    "climate",
+                    "mqtt",
+                    uid,
+                    config_entry=owner,
+                    device_id=dev.id,
+                    capabilities={"hvac_modes": modes},
+                )
+                .entity_id
+            )
+            expected[eid] = category
+        await ok(admin, "add_entities", entity_ids=list(expected))
+        await hass.async_block_till_done()
+        bridge = entry.runtime_data.bridge
+        assert {eid: bridge.entities[eid].category for eid in expected} == expected
+        valve = next(iter(expected))
+        await ok(admin, "set_override", entity_id=valve, category="hvac_ac")
+        await hass.async_block_till_done()
+        assert bridge.entities[valve].category == "hvac_ac"
+        await ok(admin, "set_override", entity_id=valve, category="auto")
+        await hass.async_block_till_done()
+        assert bridge.entities[valve].category == "hvac_radiator"
+
+    async def test_two_valves_restore_limits_and_route_only_valid_commands(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        """A missing live state must not reset limits or send a command to the other valve."""
+        owner = MockConfigEntry(domain="mqtt")
+        owner.add_to_hass(hass)
+        valves = []
+        for room, high in (("Bedroom", 30), ("Office", 28)):
+            device = dr.async_get(hass).async_get_or_create(
+                config_entry_id=owner.entry_id,
+                identifiers={("mqtt", room)},
+                model_id="TRV-ZBT",
+                name=room,
+            )
+            valve = (
+                er.async_get(hass)
+                .async_get_or_create(
+                    "climate",
+                    "mqtt",
+                    room,
+                    config_entry=owner,
+                    device_id=device.id,
+                    capabilities={"min_temp": 5, "max_temp": high, "target_temp_step": 0.5},
+                )
+                .entity_id
+            )
+            hass.states.async_set(valve, "off", {"hvac_modes": ["heat", "off", "auto"], "temperature": 21})
+            valves.append(valve)
+        await ok(admin, "add_entities", entity_ids=valves)
+        await hass.async_block_till_done()
+        bridge = entry.runtime_data.bridge
+        for valve, high in zip(valves, ("30", "28"), strict=True):
+            model = bridge.entities[valve].to_sber_state()["model"]
+            assert model["category"] == "hvac_radiator"
+            assert model["allowed_values"]["hvac_temp_set"]["integer_values"]["max"] == high
+        calls = async_mock_service(hass, "climate", "set_temperature")
+        for value in ("22", "29"):
+            command = {"key": "hvac_temp_set", "value": {"type": "INTEGER", "integer_value": value}}
+            payload = json.dumps({"devices": {valves[1]: {"states": [command]}}})
+            await ok(admin, "inject_sber_message", topic="commands", payload=payload)
+            await hass.async_block_till_done()
+        assert [(c.data["entity_id"], c.data["temperature"]) for c in calls] == [(valves[1], 22)]
+
+
 class TestEntitiesModule:
     """``entities.py`` — add / remove / override / clear.
 

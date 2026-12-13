@@ -485,7 +485,7 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
         Returns:
             Category label, or ``"unknown"`` when no category matches.
         """
-        sber_entity = build_probe_entity(entry, override)
+        sber_entity = build_probe_entity(entry, override, hass=self.hass)
         return category_label(sber_entity.category) if sber_entity else "unknown"
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -968,7 +968,7 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
                 continue
 
             # Determine current auto-detected category and features
-            auto_entity = build_probe_entity(entry)
+            auto_entity = build_probe_entity(entry, hass=self.hass)
             auto_cat = auto_entity.category if auto_entity else "unknown"
             features_str = ""
             if auto_entity is not None:
