@@ -1112,7 +1112,7 @@ class TestHvacRadiatorCompliance:
 
 
 class TestHeatingSetpoints:
-    """The exported model, live setpoint and command must agree on whole degrees (#92)."""
+    """Report whole degrees to Sber and respect the HA step for incoming commands (#92)."""
 
     @pytest.mark.parametrize("factory", [HvacRadiatorEntity, HvacHeaterEntity, HvacUnderfloorEntity])
     @pytest.mark.parametrize(
@@ -1165,6 +1165,41 @@ class TestHeatingSetpoints:
             "max": "30",
             "step": "2",
         }
+
+    @pytest.mark.parametrize("factory", [HvacRadiatorEntity, HvacHeaterEntity, HvacUnderfloorEntity])
+    @pytest.mark.parametrize(
+        ("minimum", "maximum", "step", "value", "expected"),
+        [
+            (5, 30, 0.5, {"integer_value": 21.5}, 21.5),
+            (5, 30, 0.5, {"type": "INTEGER", "integer_value": "21.5"}, 21.5),
+            (5, 30, 0.5, {"type": "FLOAT", "float_value": 21.5}, 21.5),
+            (5.5, 30.5, 0.5, {"float_value": 5.5}, 5.5),
+            (5.5, 30.5, 0.5, {"float_value": 30.5}, 30.5),
+            (5, 30, 1.5, {"integer_value": "6.5"}, 6.5),
+            (5, 30, 1.5, {"integer_value": "7.5"}, None),
+            (5, 30, 0.5, {"float_value": 21.25}, None),
+            (5, 30, 0.5, {"float_value": 30.5}, None),
+            (4, 55, 0.5, {"float_value": 4.5}, None),
+            (4, 55, 0.5, {"float_value": 50.5}, None),
+            (5, 30, None, {"integer_value": "21.5"}, None),
+            (5, 30, 1, {"float_value": 21.5}, None),
+            (5, 30, 0.5, {"integer_value": 215}, None),
+            (5, 30, 0.5, {"type": "FLOAT", "integer_value": 21.5}, None),
+            (5, 30, 0.5, {"integer_value": "21", "float_value": 21.5}, None),
+            (5, 30, 0.5, {"float_value": "nan"}, None),
+            (5, 30, 0.5, {"integer_value": "inf"}, None),
+            (5, 30, 0.5, {"integer_value": 10**400}, None),
+        ],
+    )
+    def test_heating_command_uses_native_step(self, factory, minimum, maximum, step, value, expected):
+        """Forward legal fractional requests unchanged, never round an invalid command."""
+        entity = factory({"entity_id": "climate.heat", "name": "Heat"})
+        attrs = {"min_temp": minimum, "max_temp": maximum, "target_temp_step": step, "temperature": 21}
+        entity.fill_by_ha_state({"state": "heat", "attributes": attrs})
+        calls = entity.process_cmd({"states": [{"key": "hvac_temp_set", "value": value}]})
+        assert [call["url"]["service_data"]["temperature"] for call in calls] == (
+            [] if expected is None else [expected]
+        )
 
     def test_valve_command_respects_declared_grid(self):
         """Reject impossible setpoints instead of passing them to a heating device."""

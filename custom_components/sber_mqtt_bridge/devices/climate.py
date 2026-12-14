@@ -626,8 +626,17 @@ class ClimateEntity(BaseEntity):
         """
         return documented_integer_bounds(self.category, "hvac_temp_set", self.min_temp, self.max_temp)
 
+    def _on_heating_grid(self, temperature: float) -> bool:
+        """Check the device's original step, anchored at the HA minimum."""
+        if not self.min_temp <= temperature <= self.max_temp:
+            return False
+        step = self._target_temp_step
+        if step is None:
+            return float(temperature).is_integer()
+        return abs(math.remainder(temperature - self.min_temp, step)) < 1e-7
+
     def _temp_set_grid(self) -> tuple[int, int, int] | None:
-        """Return the common integer setpoints for the model, state and commands.
+        """Return the common integer setpoints for the published model and state.
 
         Returns:
             Inclusive minimum, maximum and increment. Heating categories
@@ -640,13 +649,7 @@ class ClimateEntity(BaseEntity):
         # The documented range is at most 46 whole degrees. Check those
         # degrees against HA's original origin, even when Sber clips it.
         # For example 5 + n * 1.5 permits 5, 8, 11, ... but not 6 or 7.
-        step = self._target_temp_step
-        points = [
-            degree
-            for degree in range(low, high + 1)
-            if self.min_temp <= degree <= self.max_temp
-            and (step is None or abs(math.remainder(degree - self.min_temp, step)) < 1e-7)
-        ]
+        points = [degree for degree in range(low, high + 1) if self._on_heating_grid(degree)]
         if len(points) < 2:
             return None
         return points[0], points[-1], points[1] - points[0]
@@ -856,6 +859,24 @@ class ClimateEntity(BaseEntity):
         on = value.get("bool_value", False)
         return [self._build_on_off_service_call(self.entity_id, self.get_entity_domain(), on)]
 
+    def _heating_command_temperature(self, value: dict) -> float | None:
+        """Accept exact HA setpoints without widening Sber's published INTEGER model."""
+        # Some clients offer half-degree buttons (#92). Never infer a scale
+        # from a large integer or guess which of two conflicting fields wins.
+        is_float = "float_value" in value
+        if is_float == ("integer_value" in value):
+            return None
+        kind = "FLOAT" if is_float else "INTEGER"
+        if value.get("type", kind) != kind:
+            return None
+        temp = _safe_float_parser(value["float_value" if is_float else "integer_value"])
+        if temp is None or not self._on_heating_grid(temp) or self._temp_set_grid() is None:
+            return None
+        bounds = documented_bounds(self.category, "hvac_temp_set")
+        if bounds is not None and not bounds[0] <= temp <= bounds[1]:
+            return None
+        return temp
+
     def _cmd_temp_set(self, value: dict) -> list[dict]:
         """Handle ``hvac_temp_set``: single target or heat_cool range shift.
 
@@ -865,21 +886,17 @@ class ClimateEntity(BaseEntity):
         is preserved.  Otherwise a plain ``temperature`` is sent.
 
         Args:
-            value: Sber command value dict with ``integer_value``.
+            value: Sber setpoint in degrees, possibly fractional for heating.
 
         Returns:
             Single ``set_temperature`` service call, or empty list on bad input.
         """
-        temp = _safe_float_parser(value.get("integer_value"))
+        if self.category in self._HEATING_CATEGORIES:
+            temp = self._heating_command_temperature(value)
+        else:
+            temp = _safe_float_parser(value.get("integer_value"))
         if temp is None:
             return []
-        if self.category in self._HEATING_CATEGORIES:
-            grid = self._temp_set_grid()
-            if grid is None:
-                return []
-            low, high, step = grid
-            if not low <= temp <= high or (temp - low) % step:
-                return []
         domain = self.get_entity_domain()
         if self._target_is_range and self._target_temp_high is not None and self._target_temp_low is not None:
             midpoint = (self._target_temp_high + self._target_temp_low) / 2

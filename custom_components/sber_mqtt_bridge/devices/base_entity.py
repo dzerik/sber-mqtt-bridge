@@ -222,7 +222,7 @@ def _safe_float_parser(value: object) -> float | None:
         return None
     try:
         parsed = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(parsed):
         _LOGGER.debug("Ignoring non-finite attribute value %r", value)

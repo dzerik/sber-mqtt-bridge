@@ -830,6 +830,45 @@ class TestHeatingWizard:
         await hass.async_block_till_done()
         assert bridge.entities[valve].category == "hvac_radiator"
 
+    async def test_half_degree_script_example(self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry) -> None:
+        """Run both directions of the documented fallback via real HA scripts and relay commands."""
+        from pathlib import Path
+
+        import yaml
+
+        example = Path(__file__).parents[2] / "docs/examples/half-degree.yaml"
+        source = await hass.async_add_executor_job(example.read_text, "utf-8")
+        warmer = yaml.safe_load(source)
+        cooler = yaml.safe_load(source)
+        cooler["alias"] = "Холоднее"
+        cooler["variables"]["delta"] = -0.5
+        scripts = {"warmer": warmer, "cooler": cooler}
+        assert await async_setup_component(hass, "script", {"script": scripts})
+        await hass.async_block_till_done()
+        await ok(admin, "add_entities", entity_ids=["script.warmer", "script.cooler"])
+        await hass.async_block_till_done()
+        calls = async_mock_service(hass, "climate", "set_temperature")
+        valve = "climate.bedroom"
+        for script, state, target, step in (
+            ("warmer", "heat", 21, 0.5),
+            ("cooler", "heat", 21.5, 0.5),
+            ("warmer", "heat", 30, 0.5),
+            ("cooler", "heat", 5, 0.5),
+            ("warmer", "heat", 22, 1),
+            ("warmer", "heat", None, 0.5),
+            ("cooler", "unavailable", 20, 0.5),
+        ):
+            attrs = {"temperature": target, "min_temp": 5, "max_temp": 30, "target_temp_step": step}
+            hass.states.async_set(valve, state, attrs)
+            command = {"key": "on_off", "value": {"type": "BOOL", "bool_value": True}}
+            payload = json.dumps({"devices": {f"script.{script}": {"states": [command]}}})
+            await ok(admin, "inject_sber_message", topic="commands", payload=payload)
+            await hass.async_block_till_done()
+        assert [(call.data["entity_id"], call.data["temperature"]) for call in calls] == [
+            ([valve], 21.5),
+            ([valve], 21),
+        ]
+
     async def test_two_valves_restore_limits_and_route_only_valid_commands(
         self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
     ) -> None:
@@ -866,12 +905,23 @@ class TestHeatingWizard:
             assert model["category"] == "hvac_radiator"
             assert model["allowed_values"]["hvac_temp_set"]["integer_values"]["max"] == high
         calls = async_mock_service(hass, "climate", "set_temperature")
-        for value in ("22", "29"):
-            command = {"key": "hvac_temp_set", "value": {"type": "INTEGER", "integer_value": value}}
+        for value in (
+            {"type": "INTEGER", "integer_value": "22"},
+            {"type": "INTEGER", "integer_value": "21.5"},
+            {"type": "FLOAT", "float_value": 22.5},
+            {"type": "INTEGER", "integer_value": "29"},
+            {"type": "FLOAT", "float_value": 28.5},
+            {"type": "FLOAT", "float_value": 21.25},
+        ):
+            command = {"key": "hvac_temp_set", "value": value}
             payload = json.dumps({"devices": {valves[1]: {"states": [command]}}})
             await ok(admin, "inject_sber_message", topic="commands", payload=payload)
             await hass.async_block_till_done()
-        assert [(c.data["entity_id"], c.data["temperature"]) for c in calls] == [(valves[1], 22)]
+        assert [(c.data["entity_id"], c.data["temperature"]) for c in calls] == [
+            (valves[1], 22),
+            (valves[1], 21.5),
+            (valves[1], 22.5),
+        ]
 
 
 class TestEntitiesModule:

@@ -41,3 +41,18 @@ The bridge SHALL report heating setpoints in whole degrees inside the HA range a
 - **GIVEN** a heater with an integral step larger than one degree
 - **WHEN** its model is exported
 - **THEN** Sber receives the supported increment and compatible setpoints
+
+### Requirement: Native heating commands
+
+The bridge SHALL forward an unambiguous fractional heating setpoint unchanged when the feature is exposed, the request lies inside both ranges and the declared HA step permits it from the original HA minimum.
+
+#### Scenario: An exact half-degree request
+- **GIVEN** two valves with an HA step of 0.5 °C
+- **WHEN** a request for 21.5 °C arrives for the second valve within its limits
+- **THEN** only that valve receives a set temperature call for 21.5 °C
+- **AND** the published model and reported target remain INTEGER
+
+#### Scenario: A request the device cannot represent
+- **GIVEN** a valve with a minimum of 5 °C and step of 0.5 °C
+- **WHEN** a request for 21.25 °C arrives
+- **THEN** the bridge makes no service call
