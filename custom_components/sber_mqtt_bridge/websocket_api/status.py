@@ -7,7 +7,7 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.components import websocket_api
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -24,6 +24,23 @@ from ._common import (  # noqa: F401 — get_bridge re-exported for test patchin
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@websocket_api.websocket_command({vol.Required("type"): "sber_mqtt_bridge/capabilities"})
+@callback
+def ws_capabilities(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Describe the local administration API, including when MQTT is offline.
+
+    Args:
+        hass: Home Assistant instance.
+        connection: Authenticated administrator WebSocket.
+        msg: Request carrying the response ID.
+    """
+    ready = get_config_entry(hass) is not None
+    connection.send_result(
+        msg["id"],
+        {"version": 1, "ready": ready, "features": ["bridge", "diagnostics"] if ready else []},
+    )
 
 
 @websocket_api.websocket_command(

@@ -1061,6 +1061,22 @@ async def _settle_labels(hass: HomeAssistant) -> None:
 class TestLabelExport:
     """Exercise the opt-in rule lifecycle through actual HA registries and the panel API."""
 
+    async def test_preview_identifies_imported_channels_and_respects_exclusions(self, hass, admin, entry):
+        """Show the source of a possible feedback loop without changing the saved export."""
+        reg = er.async_get(hass)
+        tag = lr.async_get(hass).async_create("Living room").label_id
+        item = reg.async_get_or_create("switch", "sberhome", "imported")
+        reg.async_update_entity(item.entity_id, labels={tag})
+        rules = {"labels": [tag], "parents": False, "excluded": [], "keep": []}
+        preview = await ok(admin, "preview_label_rules", rules=rules)
+        assert preview["rows"][0]["platform"] == "sberhome"
+        assert preview["added"] == [item.entity_id]
+        rows = (await ok(admin, "list_selection"))["channels"]
+        assert next(row for row in rows if row["entity_id"] == item.entity_id)["platform"] == "sberhome"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        await _apply_rules(admin, [tag], excluded=[item.entity_id])
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+
     async def test_only_automatic_channels_follow_last_label(self, hass, admin, entry):
         reg = er.async_get(hass)
         first = lr.async_get(hass).async_create("Bridge").label_id
@@ -2158,6 +2174,13 @@ VALID_PAYLOADS: dict[str, dict[str, Any]] = {
 
 Deliberately *effective* payloads: the non-admin sweep must prove the
 guard fires before a request that would otherwise mutate state."""
+
+
+async def test_capabilities_follow_entry_availability_even_offline(hass, admin, entry):
+    """Metadata depends on HA setup, independently of the broker connection."""
+    assert await ok(admin, "capabilities") == {"version": 1, "ready": True, "features": ["bridge", "diagnostics"]}
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert await ok(admin, "capabilities") == {"version": 1, "ready": False, "features": []}
 
 
 async def test_non_admin_is_rejected_for_every_registered_command(

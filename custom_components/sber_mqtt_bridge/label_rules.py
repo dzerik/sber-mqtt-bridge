@@ -255,6 +255,7 @@ def plan_labels(hass: HomeAssistant, options: Mapping[str, Any], requested: dict
         rows.append(
             {
                 "entity_id": eid,
+                "platform": item.platform if item else None,
                 "name": (item.name or item.original_name or eid) if item else eid,
                 "labels": matches.get(eid, []),
                 "reason": reason,

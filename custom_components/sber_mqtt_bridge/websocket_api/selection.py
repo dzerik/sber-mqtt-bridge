@@ -135,6 +135,7 @@ def _selection(hass: HomeAssistant, entry: ConfigEntry, requested: set[str] | No
         row: dict[str, Any] = {
             **display,
             "entity_id": eid,
+            "platform": item.platform,
             "category": probe.category,
             "area_id": area_id or "",
             "entity_labels": sorted(item.labels),
