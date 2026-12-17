@@ -430,6 +430,61 @@ async def test_by_label_selection_merges_and_keeps_settings(hass: HomeAssistant,
     assert entry.options[CONF_DEBOUNCE_DELAY] == 0.7
 
 
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("mode", ["by_label", "manual"])
+async def test_linked_sensor_is_reserved_only_while_owner_is_selected(
+    hass: HomeAssistant, no_real_setup, mode: str
+) -> None:
+    """A retained mapping for a removed primary must not hide an independent sensor."""
+    registry = er.async_get(hass)
+    for name in ("linked", "available"):
+        reg = registry.async_get_or_create(
+            "sensor", "demo", name, suggested_object_id=name, original_device_class="humidity"
+        )
+        registry.async_update_entity(reg.entity_id, labels={"home"})
+    entry = _add_entry(
+        hass,
+        {
+            CONF_EXPOSED_ENTITIES: ["sensor.temp"],
+            CONF_ENTITY_LINKS: {
+                "sensor.temp": {"humidity": "sensor.linked"},
+                "sensor.removed": {"humidity": "sensor.available"},
+            },
+        },
+    )
+    flow = await _open_entity_menu(hass, entry)
+    submit = hass.config_entries.options.async_configure
+    step = await submit(flow, {"selection_mode": mode})
+    if mode == "manual":
+        excluded = step["data_schema"].schema[CONF_EXPOSED_ENTITIES].config["exclude_entities"]
+        assert "sensor.linked" in excluded
+        assert "sensor.available" not in excluded
+    else:
+        preview = await submit(flow, {"labels": ["home"]})
+        assert [o["value"] for o in preview["data_schema"].schema["additions"].config["options"]] == [
+            "sensor.available"
+        ]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_manual_review_refuses_a_companion_linked_while_open(hass: HomeAssistant, no_real_setup) -> None:
+    registry = er.async_get(hass)
+    humidity = registry.async_get_or_create(
+        "sensor", "demo", "humidity", suggested_object_id="humidity", original_device_class="humidity"
+    ).entity_id
+    entry = _add_entry(hass, {CONF_EXPOSED_ENTITIES: ["sensor.temp"]})
+    flow_id = await _open_entity_menu(hass, entry)
+    submit = hass.config_entries.options.async_configure
+    await submit(flow_id, {"selection_mode": "manual"})
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_ENTITY_LINKS: {"sensor.temp": {"humidity": humidity}}}
+    )
+    result = await submit(flow_id, {CONF_EXPOSED_ENTITIES: ["sensor.temp", humidity]})
+    assert result["errors"] == {"base": "selection_changed"}
+    assert entry.options[CONF_EXPOSED_ENTITIES] == ["sensor.temp"]
+    assert entry.options[CONF_ENTITY_LINKS] == {"sensor.temp": {"humidity": humidity}}
+
+
 # Channel recommendations and the final review
 
 

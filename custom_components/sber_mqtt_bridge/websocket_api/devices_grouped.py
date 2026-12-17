@@ -28,7 +28,7 @@ from ..const import (
 )
 from ..device_grouper import HaDeviceGrouper, effective_device_class
 from ..devices.base_entity import resolve_link_role
-from ..entity_selection import available_for_export
+from ..entity_selection import available_for_export, linked_entity_ids
 from ..sber_entity_map import (
     CATEGORY_DOMAIN_MAP,
     CATEGORY_GROUPS,
@@ -123,6 +123,9 @@ async def ws_list_devices_for_category(
 
     entry = get_config_entry(hass)
     exposed: set[str] = set(entry.options.get(CONF_EXPOSED_ENTITIES, [])) if entry else set()
+    if entry:
+        # Keep linked sensors visible as part of their device, never as new primaries.
+        exposed.update(linked_entity_ids(entry.options))
     grouper = HaDeviceGrouper(hass, exposed_ids=exposed)
     groups = grouper.list_for_category(category)
 
@@ -360,6 +363,10 @@ async def ws_add_ha_device(
     entity_reg = er.async_get(hass)
     category: str = msg["category"]
     primary_id: str = msg["primary_entity_id"]
+
+    if primary_id in linked_entity_ids(entry.options):
+        connection.send_error(msg["id"], "primary_unavailable", f"Entity {primary_id} is already linked")
+        return
 
     try:
         _, primary_sber, accepted_role_names = _validate_primary(hass, msg, entity_reg)

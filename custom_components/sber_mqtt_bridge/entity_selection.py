@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from homeassistant.const import CONF_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .const import DOMAIN
+from .const import CONF_ENTITY_LINKS, CONF_EXPOSED_ENTITIES, DOMAIN
 from .sber_entity_map import SUPPORTED_DOMAINS, categories_for_domain
 
 DOMAIN_PRIORITY: dict[str, int] = {
@@ -79,6 +81,21 @@ def switch_source(hass: HomeAssistant, registry: er.EntityRegistry, entry: er.Re
     return source if source and source.startswith("switch.") else None
 
 
+def linked_entity_ids(options: Mapping[str, Any]) -> set[str]:
+    """Collect companion IDs reserved by the current export, even while HA is starting.
+
+    Args:
+        options: Current bridge options, including the primary IDs and saved role mappings.
+
+    Returns:
+        Linked channels only. Orphan mappings do not reserve channels and an existing
+        standalone export still takes precedence, just as in the entity loader.
+    """
+    exposed = set(options.get(CONF_EXPOSED_ENTITIES, []))
+    links = options.get(CONF_ENTITY_LINKS, {})
+    return {linked for owner in exposed for linked in links.get(owner, {}).values()} - exposed
+
+
 class SelectionCatalog:
     """One read-only view of the HA registries for a single discovery request."""
 
@@ -88,15 +105,18 @@ class SelectionCatalog:
         exposed: set[str],
         registry: er.EntityRegistry | None = None,
         devices: dr.DeviceRegistry | None = None,
+        *,
+        linked_ids: set[str] | None = None,
     ) -> None:
         self.exposed = exposed
+        self.linked_ids = linked_ids or set()
         registry = registry or er.async_get(hass)
         devices = devices or dr.async_get(hass)
         # Keep possible linked sensors even when they cannot stand alone.
         self.entries: list[er.RegistryEntry] = []
         self.excluded_ids: list[str] = []
         for entry in registry.entities.values():
-            if not available_for_export(entry, devices):
+            if entry.entity_id in self.linked_ids or not available_for_export(entry, devices):
                 if entry.entity_id not in exposed and entry.domain in SUPPORTED_DOMAINS:
                     self.excluded_ids.append(entry.entity_id)
                 continue
@@ -113,6 +133,11 @@ class SelectionCatalog:
             source = switch_source(hass, registry, wrapper)
             if source:
                 self._represented.add(wrapper.entity_id if source in exposed or source in self._represented else source)
+
+    @classmethod
+    def from_options(cls, hass: HomeAssistant, options: Mapping[str, Any]) -> SelectionCatalog:
+        """Build a primary selector without counting linked readings as standalone exports."""
+        return cls(hass, set(options.get(CONF_EXPOSED_ENTITIES, [])), linked_ids=linked_entity_ids(options))
 
     def manual_reason(self, entry: er.RegistryEntry) -> str | None:
         """Explain why a primary is only available by explicit choice."""

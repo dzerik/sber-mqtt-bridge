@@ -32,9 +32,9 @@ def _selection(hass: HomeAssistant, entry: ConfigEntry, requested: set[str] | No
     Returns:
         New channels, used label names and the size of the saved export.
     """
-    exposed = set(entry.options.get(CONF_EXPOSED_ENTITIES, []))
+    catalog = SelectionCatalog.from_options(hass, entry.options)
+    exposed = catalog.exposed
     overrides = entry.options.get(CONF_ENTITY_TYPE_OVERRIDES, {})
-    catalog = SelectionCatalog(hass, exposed)
     recommended = catalog.bulk(SUPPORTED_DOMAINS).additions
     devices = dr.async_get(hass)
     areas = ar.async_get(hass)

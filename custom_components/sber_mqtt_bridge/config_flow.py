@@ -665,18 +665,22 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_select_entities(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Manual entity selection step."""
+        catalog = self._catalog()
         if user_input is not None:
-            return self._async_save_options(**{CONF_EXPOSED_ENTITIES: user_input.get(CONF_EXPOSED_ENTITIES, [])})
+            selected = user_input.get(CONF_EXPOSED_ENTITIES, [])
+            if catalog.linked_ids.isdisjoint(selected):
+                return self._async_save_options(**{CONF_EXPOSED_ENTITIES: selected})
 
         return self.async_show_form(
             step_id="select_entities",
+            errors={"base": "selection_changed"} if user_input is not None else {},
             data_schema=self.add_suggested_values_to_schema(
                 vol.Schema(
                     {
                         vol.Optional(CONF_EXPOSED_ENTITIES): EntitySelector(
                             EntitySelectorConfig(
                                 multiple=True,
-                                exclude_entities=self._catalog().excluded_ids,
+                                exclude_entities=catalog.excluded_ids,
                                 filter=EntityFilterSelectorConfig(
                                     domain=SUPPORTED_DOMAINS,
                                 ),
@@ -718,7 +722,7 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
         return self._show_choices("select_labels", "labels", options)
 
     def _catalog(self) -> SelectionCatalog:
-        return SelectionCatalog(self.hass, set(self.config_entry.options.get(CONF_EXPOSED_ENTITIES, [])))
+        return SelectionCatalog.from_options(self.hass, self.config_entry.options)
 
     def _show_choices(self, step: str, field: str, options: list[SelectOptionDict]) -> ConfigFlowResult:
         selector = SelectSelector(SelectSelectorConfig(options=options, multiple=True, mode=SelectSelectorMode.LIST))

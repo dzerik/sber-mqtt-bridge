@@ -1058,6 +1058,69 @@ class TestPanelSelection:
         assert rows[LAMP_TEMP]["telemetry"] is True
         assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
 
+    async def test_linked_humidity_is_not_a_new_channel_until_unlinked(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        """A bathroom probe can expose one reading through another and have a spare channel."""
+        registry = er.async_get(hass)
+        device_id = registry.async_get(LAMP_TEMP).device_id
+        bathroom = ar.async_get(hass).async_create("Bathroom")
+        dr.async_get(hass).async_update_device(device_id, area_id=bathroom.id)
+        humidity, other = [
+            registry.async_get_or_create(
+                "sensor",
+                "test_devices",
+                uid,
+                device_id=device_id,
+                suggested_object_id=uid,
+                original_device_class="humidity",
+            ).entity_id
+            for uid in ("humidity", "second_humidity")
+        ]
+        await ok(admin, "add_entities", entity_ids=[LAMP_TEMP])
+        await ok(admin, "set_entity_links", entity_id=LAMP_TEMP, links={"humidity": humidity})
+        await hass.async_block_till_done()
+        result = await ok(admin, "list_selection")
+        assert result["kept"] == 2
+        assert {r["entity_id"] for r in result["channels"] if r["area_id"] == bathroom.id} == {other}
+        assert entry.runtime_data.bridge.entity_links[LAMP_TEMP] == {"humidity": humidity}
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, LAMP_TEMP]
+
+        await ok(admin, "set_entity_links", entity_id=LAMP_TEMP, links={})
+        unlinked = await ok(admin, "list_selection")
+        assert {r["entity_id"] for r in unlinked["channels"] if r["area_id"] == bathroom.id} == {humidity, other}
+
+    async def test_new_link_invalidates_open_review_without_partial_export(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        rows = (await ok(admin, "list_selection"))["channels"]
+        selected = {row["entity_id"]: row["revision"] for row in rows}
+        assert set(selected) == {LAMP_TEMP, PUMP}
+        await ok(admin, "set_entity_links", entity_id=LAMP, links={"temperature": LAMP_TEMP})
+
+        result = await call(admin, "add_selection", selection=selected)
+        assert result["error"]["code"] == "selection_changed"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert entry.options[CONF_ENTITY_LINKS] == {LAMP: {"temperature": LAMP_TEMP}}
+
+    async def test_linked_reading_cannot_be_promoted_by_a_second_wizard(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        await ok(admin, "set_entity_links", entity_id=LAMP, links={"temperature": LAMP_TEMP})
+        groups = await ok(admin, "list_devices_for_category", category="sensor_temp")
+        group = next(d for d in groups["devices"] if d["primary"]["entity_id"] == LAMP_TEMP)
+        assert group["already_exposed"]
+        assert group["primary"]["already_exposed"]
+
+        stale = await call(
+            admin, "add_ha_device", primary_entity_id=LAMP_TEMP, device_id=group["device_id"], category="sensor_temp"
+        )
+        assert stale["error"]["code"] == "primary_unavailable"
+        legacy = await call(admin, "add_entities", entity_ids=[LAMP_TEMP, PUMP])
+        assert legacy["error"]["code"] == "primary_unavailable"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert entry.options[CONF_ENTITY_LINKS] == {LAMP: {"temperature": LAMP_TEMP}}
+
     async def test_confirmation_merges_with_live_export_without_reloading(
         self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
     ) -> None:

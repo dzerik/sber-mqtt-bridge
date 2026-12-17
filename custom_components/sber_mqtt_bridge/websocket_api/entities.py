@@ -29,6 +29,7 @@ from ..devices.gate import (
     GATE_OPTION_TRAVEL_TIME,
     IMPULSE_SERVICE_OPTIONS,
 )
+from ..entity_selection import linked_entity_ids
 from ._common import (  # noqa: F401 — get_bridge / get_config_entry re-exported for test patching
     ENTITY_OPTIONS_SCHEMA,
     OVERRIDABLE_CATEGORIES,
@@ -81,6 +82,11 @@ async def ws_add_entities(
     entry: Any,
 ) -> None:
     """Add entities to the exposed list and apply them to the running bridge."""
+    if not linked_entity_ids(entry.options).isdisjoint(msg["entity_ids"]):
+        connection.send_error(
+            msg["id"], "primary_unavailable", "Unlink the selected sensor before adding it separately"
+        )
+        return
     connection.send_result(msg["id"], add_entities(hass, entry, msg["entity_ids"]))
 
 
