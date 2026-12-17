@@ -33,6 +33,7 @@ from .const import (
 )
 from .custom_capabilities import get_custom_config
 from .devices.base_entity import BaseEntity, DeviceData
+from .entity_selection import switch_source
 from .sber_entity_map import climate_device_class, create_sber_entity
 
 if TYPE_CHECKING:
@@ -154,7 +155,7 @@ class SberEntityLoader:
 
         result.entities = self._create_entities(new_enabled, custom_config)
         result.entity_links, result.linked_reverse = self._apply_entity_links(result.entities)
-        self._check_device_conflicts(result.entities, result.linked_reverse)
+        self._check_device_conflicts(result.entities)
         result.enabled_entity_ids = list(result.entities.keys())
         result.redefinitions = self._apply_room_overrides(merged_redefs, result.enabled_entity_ids, custom_config)
         # Prune stale redefinitions: keep only entries for still-enabled entities
@@ -457,32 +458,18 @@ class SberEntityLoader:
                 _LOGGER.info("Entity links for %s: %s", primary_id, valid_roles)
         return new_links, new_reverse
 
-    @staticmethod
-    def _check_device_conflicts(
-        new_entities: dict[str, BaseEntity],
-        new_reverse: dict[str, tuple[str, str]],
-    ) -> None:
-        """Warn about multiple entities sharing the same physical device."""
-        linked_ids = set(new_reverse.keys())
-        device_entities: dict[str, list[str]] = {}
-        for eid, ent in new_entities.items():
-            # Defence in depth: :meth:`_apply_entity_links` already refuses
-            # to link an exposed primary, so this intersection is normally
-            # empty — keep the guard so a future relaxation of that rule
-            # cannot turn into a bogus duplicate warning.
-            if eid in linked_ids:
+    def _check_device_conflicts(self, entities: dict[str, BaseEntity]) -> None:
+        """Warn only when multiple exports have the same proven source switch."""
+        registry = er.async_get(self._hass)
+        outputs: dict[str, str] = {}
+        for eid in entities:
+            entry = registry.async_get(eid)
+            if entry is None:
                 continue
-            did = getattr(ent, "device_id", None)
-            if did:
-                device_entities.setdefault(did, []).append(eid)
-        for did, eids in device_entities.items():
-            if len(eids) > 1:
-                _LOGGER.warning(
-                    "Device %s has %d entities in Sber (may cause duplicates): %s",
-                    did,
-                    len(eids),
-                    ", ".join(eids),
-                )
+            source = switch_source(self._hass, registry, entry) or eid
+            first = outputs.setdefault(source, eid)
+            if first != eid:
+                _LOGGER.warning("Exports %s and %s control %s and may cause duplicates", first, eid, source)
 
     @staticmethod
     def _apply_room_overrides(

@@ -22,7 +22,7 @@
  * pin the browser to a stale copy of lit after an upgrade. */
 const _q = new URL(import.meta.url).search;
 const { LitElement, html, css } = await import(`../lit-base.js${_q}`);
-const { slugify, isValidSalutName, deepActiveElement } = await import(`../utils.js${_q}`);
+const { isValidSalutName, deepActiveElement } = await import(`../utils.js${_q}`);
 const { t, ensurePanelTranslations } = await import(`../localize.js${_q}`);
 const { acceptsEnergyRoles, linkRoleLabel, linkRoleNames, missingEnergyRoles, roleNames, splitEnergyLinks } = await import(`../link-roles.js${_q}`);
 const { dialogStyles, buttonStyles, filterInputStyles } = await import(`../shared-styles.js${_q}`);
@@ -38,12 +38,13 @@ class SberWizard extends LitElement {
       _selectedCategory: { type: String },
       _devices: { type: Array },
       _deviceFilter: { type: String },
+      _showManual: { type: Boolean },
       _selectedDeviceId: { type: String },
       _selectedPrimaries: { type: Array },
       _enabledLinks: { type: Object },
       /* Per-primary Step 3 form values keyed by entity_id.
        * Multi-select case (e.g. power strip with 5 sockets) keeps an
-       * independent {name, slug, room} for each selected primary. */
+       * independent {name, room} for each selected primary. */
       _perPrimary: { type: Object },
       /** Primaries the backend already accepted in this session. */
       _added: { type: Object },
@@ -67,6 +68,7 @@ class SberWizard extends LitElement {
     this._selectedCategory = "";
     this._devices = [];
     this._deviceFilter = "";
+    this._showManual = false;
     this._selectedDeviceId = "";
     this._selectedPrimaries = [];
     this._enabledLinks = new Set();
@@ -101,10 +103,7 @@ class SberWizard extends LitElement {
 
   async show() {
     this._reset();
-    /* Fetch the panel strings before anything can fail: the only
-     * translated message here is an *error*, so waiting for a first
-     * render to trigger the load would show English exactly once —
-     * on the occasion that matters. */
+    /* Load translations before showing the first steps and any errors. */
     ensurePanelTranslations(this.hass, this);
     this._returnFocusTo = deepActiveElement();
     this.open = true;
@@ -129,6 +128,7 @@ class SberWizard extends LitElement {
    * @returns {string} Text to show next to the failed entity.
    */
   _errorText(err) {
+    if (err?.code === "primary_unavailable") return t(this.hass, "wizard.channel_unavailable");
     const key = err?.code ? `gate_options.${err.code}` : null;
     const translated = key ? t(this.hass, key) : null;
     if (translated && translated !== key) return translated;
@@ -193,15 +193,20 @@ class SberWizard extends LitElement {
     if (this._step === 2 && this._selectedDeviceId && this._selectedPrimaries.length > 0) {
       this._prefillStep3FromSelectedDevice();
       this._step = 3;
+      await this.updateComplete;
+      this.shadowRoot.querySelector(".body")?.scrollTo(0, 0);
     }
   }
 
   _goBack() {
+    if (this._loading) return;
     if (this._step === 3) {
       this._step = 2;
       return;
     }
     if (this._step === 2) {
+      this._deviceFilter = "";
+      this._showManual = false;
       this._selectedDeviceId = "";
       this._selectedPrimaries = [];
       this._enabledLinks = new Set();
@@ -222,7 +227,6 @@ class SberWizard extends LitElement {
       const area = opt?.area || device.area || "";
       next[eid] = {
         name: friendly,
-        slug: slugify(friendly),
         room: area,
       };
     }
@@ -321,10 +325,9 @@ class SberWizard extends LitElement {
       this.hide();
       return;
     }
-    this._error =
-      added.length > 0
-        ? `Added ${added.length} of ${pending.length}. Retry sends only the ${failed.length} that failed.`
-        : `Nothing was added — ${failed.length} device(s) failed.`;
+    this._error = t(this.hass, added.length ? "wizard.partial_failure" : "wizard.all_failed", {
+      added: added.length, total: pending.length, failed: failed.length,
+    });
   }
 
   /**
@@ -359,39 +362,61 @@ class SberWizard extends LitElement {
 
   /* ---------- Step 2 interaction ---------- */
 
-  _selectDevice(device) {
-    if (device.already_exposed) return;
-    this._selectedDeviceId = device.device_id;
-    /* Default selection: only the inherent primary checked.  Multi-channel
-     * devices (power strips, multi-gang switches) start with one socket
-     * pre-selected; the user opts the rest in via checkboxes. */
-    this._selectedPrimaries = [device.primary.entity_id];
-    this._perPrimary = {};
-    /* Build initial enabled-links set from native preselected sensors */
-    const enabled = new Set();
-    for (const linked of device.linked_native || []) {
-      if (linked.preselected) enabled.add(linked.entity_id);
-    }
-    this._enabledLinks = enabled;
-    this.requestUpdate();
+  _channels(device) {
+    return [device.primary, ...(device.primary_alternatives || [])];
   }
 
-  _togglePrimaryAlternative(device, altEntityId) {
-    if (device.device_id !== this._selectedDeviceId) return;
-    const idx = this._selectedPrimaries.indexOf(altEntityId);
-    if (idx >= 0) {
-      /* At least one primary must remain selected. */
-      if (this._selectedPrimaries.length === 1) return;
-      const next = [...this._selectedPrimaries];
-      next.splice(idx, 1);
-      this._selectedPrimaries = next;
-      const cleaned = { ...this._perPrimary };
-      delete cleaned[altEntityId];
-      this._perPrimary = cleaned;
-    } else {
-      this._selectedPrimaries = [...this._selectedPrimaries, altEntityId];
+  /* Keep the full set of siblings visible when one channel matches. A
+   * channel name or id takes precedence over a match on its parent. */
+  _matchDevice(device) {
+    const visible = this._channels(device).filter((c) => this._showManual || !c.manual_reason);
+    const available = visible.filter((c) => !c.already_exposed);
+    const channels = available.length ? available : visible;
+    if (!channels.length) return null;
+    const query = this._deviceFilter.trim().toLowerCase();
+    if (!query) return { channels, match: null };
+    const includes = (value) => String(value || "").toLowerCase().includes(query);
+    const match = channels.find((c) => c.entity_id === query)
+      || channels.find((c) => c.friendly_name?.toLowerCase() === query)
+      || channels.find((c) => includes(c.friendly_name) || includes(c.entity_id));
+    if (!match && ![device.name, device.manufacturer, device.model, device.area].some(includes)) return null;
+    return { channels, match };
+  }
+
+  _updateFilter(query, showManual) {
+    this._deviceFilter = query;
+    this._showManual = showManual;
+    const device = this._devices.find((d) => d.device_id === this._selectedDeviceId);
+    if (!device) return;
+    const result = this._matchDevice(device);
+    if (!result || result.channels.every((c) => c.already_exposed)
+        || (result.match && !this._selectedPrimaries.includes(result.match.entity_id))) {
+      this._selectedDeviceId = "";
+      this._selectedPrimaries = [];
+      this._enabledLinks = new Set();
+      return;
     }
-    this.requestUpdate();
+    const visible = new Set(result.channels.map((c) => c.entity_id));
+    this._selectedPrimaries = this._selectedPrimaries.filter((id) => visible.has(id));
+  }
+
+  _selectDevice(device, { channels, match }) {
+    if (device.already_exposed || this._selectedDeviceId === device.device_id) return;
+    this._selectedDeviceId = device.device_id;
+    this._linksAttached = false;
+    this._failed = [];
+    this._error = "";
+    const first = match || channels.find((c) => !c.manual_reason);
+    this._selectedPrimaries = first && !first.manual_reason ? [first.entity_id] : [];
+    this._perPrimary = {};
+    this._enabledLinks = new Set((device.linked_native || [])
+      .filter((link) => link.preselected).map((link) => link.entity_id));
+  }
+
+  _setChannels(channels, checked) {
+    /* Keep a stable order for the review and the shared sensor attachment. */
+    const ids = new Set(checked);
+    this._selectedPrimaries = channels.map((c) => c.entity_id).filter((id) => ids.has(id));
   }
 
   _toggleLink(device, link) {
@@ -420,15 +445,15 @@ class SberWizard extends LitElement {
   }
 
   _onPrimaryNameInput(primaryId, value) {
-    const current = this._perPrimary[primaryId] || { name: "", slug: "", room: "" };
+    const current = this._perPrimary[primaryId] || { name: "", room: "" };
     this._perPrimary = {
       ...this._perPrimary,
-      [primaryId]: { ...current, name: value, slug: slugify(value) },
+      [primaryId]: { ...current, name: value },
     };
   }
 
   _onPrimaryRoomInput(primaryId, value) {
-    const current = this._perPrimary[primaryId] || { name: "", slug: "", room: "" };
+    const current = this._perPrimary[primaryId] || { name: "", room: "" };
     this._perPrimary = {
       ...this._perPrimary,
       [primaryId]: { ...current, room: value },
@@ -533,20 +558,10 @@ class SberWizard extends LitElement {
     if (this._loading) {
       return html`<div class="empty-state">${t(this.hass, "wizard.loading_devices")}</div>`;
     }
-    const filter = this._deviceFilter.trim().toLowerCase();
-    const filtered = !filter
-      ? this._devices
-      : this._devices.filter((d) => {
-          const haystack = [
-            d.name,
-            d.manufacturer,
-            d.model,
-            d.area,
-            d.primary?.entity_id,
-            d.primary?.friendly_name,
-          ].filter(Boolean).map((s) => String(s).toLowerCase()).join(" ");
-          return haystack.includes(filter);
-        });
+    const hasManual = this._devices.some((d) => this._channels(d).some((c) => c.manual_reason));
+    const filtered = this._devices.map((device) => ({
+      device, result: this._matchDevice(device),
+    })).filter(({ result }) => result);
 
     const categoryLabel =
       this._categories.find((c) => c.id === this._selectedCategory)?.label ||
@@ -566,64 +581,68 @@ class SberWizard extends LitElement {
           aria-label="${t(this.hass, 'wizard.search')}"
           placeholder="${t(this.hass, 'wizard.search_placeholder')}"
           .value=${this._deviceFilter}
-          @input=${(e) => { this._deviceFilter = e.target.value; }}
+          @input=${(e) => this._updateFilter(e.target.value, this._showManual)}
         />
+        ${hasManual ? html`
+          <label class="show-manual">
+            <input type="checkbox" .checked=${this._showManual}
+              @change=${(e) => this._updateFilter(this._deviceFilter, e.target.checked)} />
+            ${t(this.hass, "wizard.show_manual")}
+          </label>
+        ` : ""}
       </div>
 
       ${filtered.length === 0
         ? html`<div class="empty-state">${t(this.hass, "wizard.no_devices")}</div>`
         : html`
             <div class="device-list">
-              ${filtered.map((device) => this._renderDeviceCard(device))}
+              ${filtered.map(({ device, result }) => this._renderDeviceCard(device, result))}
             </div>
           `}
     `;
   }
 
-  _renderDeviceCard(device) {
+  _renderId(id) {
+    // Offer natural wrap points without changing copied or spoken entity IDs.
+    return id.split(/(?<=[._])/).map((part) => html`${part}<wbr>`);
+  }
+
+  _renderDeviceCard(device, result = this._matchDevice(device)) {
+    const { channels, match } = result;
     const isSelected = this._selectedDeviceId === device.device_id;
-    const isDisabled = device.already_exposed;
-    const subtitle = [device.manufacturer, device.model].filter(Boolean).join(" · ");
-    const domain = device.primary.entity_id.split(".")[0];
+    const isDisabled = device.already_exposed || channels.every((c) => c.already_exposed);
+    const subtitle = [device.area, device.manufacturer, device.model].filter(Boolean).join(" · ");
+    const focus = match || channels[0];
+    const domain = focus.entity_id.split(".")[0];
     const hint = domain === "input_boolean"
       ? t(this.hass, "input_boolean.representations")
       : ["input_button", "scene"].includes(domain)
         ? t(this.hass, "action_events.description")
         : "";
+    const count = channels.filter((c) => !c.manual_reason).length;
     return html`
-      <div
-        class="device-card ${isSelected ? "selected" : ""} ${isDisabled ? "disabled" : ""}"
-        role="button"
-        tabindex=${isDisabled ? "-1" : "0"}
-        aria-pressed=${isSelected ? "true" : "false"}
-        aria-disabled=${isDisabled ? "true" : "false"}
-        aria-label=${device.name}
-        @click=${() => this._selectDevice(device)}
-        @keydown=${(e) => this._onKeyActivate(e, () => this._selectDevice(device))}
-      >
-        <div class="device-card-header">
-          <div class="device-title">
-            <div class="device-name">${device.name}</div>
-            ${subtitle ? html`<div class="device-subtitle">${subtitle}</div>` : ""}
-            <div class="device-meta">
-              ${device.area ? html`<span class="meta-chip">📍 ${device.area}</span>` : ""}
-              <span class="meta-chip">→ ${device.primary.entity_id}</span>
-              ${hint ? html`
-                <button
-                  type="button"
-                  class="representation-info"
-                  title=${hint}
-                  aria-label=${hint}
-                  @click=${(e) => e.stopPropagation()}
-                  @keydown=${(e) => e.stopPropagation()}
-                >ⓘ</button>
-              ` : ""}
-              ${isDisabled ? html`<span class="meta-chip meta-chip-used">✓ Added</span>` : ""}
-            </div>
-          </div>
+      <div class="device-card ${isSelected ? "selected" : ""} ${isDisabled ? "disabled" : ""}">
+        <div class="device-heading">
+          <button type="button" class="device-card-header" ?disabled=${isDisabled}
+            aria-pressed=${isSelected ? "true" : "false"}
+            @click=${() => this._selectDevice(device, result)}>
+            <span class="device-title">
+              <span class="device-name">${device.name}</span>
+              ${subtitle ? html`<span class="device-subtitle">${subtitle}</span>` : ""}
+              ${match || channels.length === 1
+                ? html`<span class="entity-id">${this._renderId(focus.entity_id)}</span>` : ""}
+            </span>
+            <span class="channel-count">
+              ${isDisabled ? t(this.hass, "wizard.already_added")
+                : count > 1 ? t(this.hass, "wizard.channels", { count })
+                : !count ? t(this.hass, "wizard.manual_only") : ""}
+            </span>
+          </button>
+          ${hint ? html`
+            <button type="button" class="representation-info" title=${hint} aria-label=${hint}>ⓘ</button>
+          ` : ""}
         </div>
-
-        ${isSelected && !isDisabled ? this._renderDeviceCardExpanded(device) : ""}
+        ${isSelected && !isDisabled ? this._renderDeviceCardExpanded(device, channels) : ""}
       </div>
     `;
   }
@@ -660,39 +679,56 @@ class SberWizard extends LitElement {
     return links.filter((link) => this._enabledLinks.has(link.entity_id));
   }
 
-  _renderDeviceCardExpanded(device) {
-    const alternatives = device.primary_alternatives || [];
+  _renderChannels(channels) {
+    if (channels.length === 1 && !channels[0].manual_reason && this._selectedPrimaries.length) return "";
+    const recommended = channels.filter((c) => !c.manual_reason).map((c) => c.entity_id);
+    const checked = this._selectedPrimaries;
+    return html`
+      <div class="channel-section">
+        <div class="channel-toolbar">
+          <span role="status">${t(this.hass, "wizard.selected_channels", {
+            selected: checked.length, total: channels.length,
+          })}</span>
+          ${recommended.length > 1 ? html`
+            <button type="button" ?disabled=${recommended.every((id) => checked.includes(id))}
+              @click=${() => this._setChannels(channels, [...checked, ...recommended])}>
+              ${t(this.hass, "wizard.select_channels")}
+            </button>
+          ` : ""}
+          <button type="button" ?disabled=${!checked.length}
+            @click=${() => this._setChannels(channels, [])}>${t(this.hass, "wizard.clear_channels")}</button>
+        </div>
+        <div class="primary-options">
+          ${channels.map((opt) => {
+            const id = opt.entity_id;
+            const selected = checked.includes(id);
+            return html`
+              <label class="primary-option ${selected ? "selected" : ""}">
+                <input type="checkbox" .checked=${selected}
+                  @change=${(e) => this._setChannels(channels, e.target.checked
+                    ? [...checked, id] : checked.filter((other) => other !== id))} />
+                <span class="device-title">
+                  ${opt.friendly_name ? html`<span>${opt.friendly_name}</span>` : ""}
+                  <span class="entity-id">${this._renderId(id)}</span>
+                  ${opt.manual_reason
+                    ? html`<span class="manual-note">${t(this.hass, `wizard.reason_${opt.manual_reason}`)}</span>`
+                    : ""}
+                </span>
+              </label>
+            `;
+          })}
+        </div>
+      </div>
+    `;
+  }
+
+  _renderDeviceCardExpanded(device, channels) {
     const { energy: energyLinks, native: nativeLinks, compatible: compatibleLinks } =
       this._partitionLinks(device);
     const unsupported = device.unsupported || [];
-    const allPrimaries = [device.primary, ...alternatives];
-
     return html`
       <div class="device-card-body">
-        ${alternatives.length > 0 ? html`
-          <div class="expanded-section">
-            <div class="expanded-title">
-              Primary entities
-              <span class="multi-hint">— check every channel you want to expose</span>
-            </div>
-            <div class="primary-options">
-              ${allPrimaries.map((opt) => {
-                const checked = this._selectedPrimaries.includes(opt.entity_id);
-                return html`
-                  <label class="primary-option ${checked ? "selected" : ""}">
-                    <input
-                      type="checkbox"
-                      .checked=${checked}
-                      @click=${(e) => { e.stopPropagation(); this._togglePrimaryAlternative(device, opt.entity_id); }}
-                    />
-                    <span>${opt.friendly_name || opt.entity_id}</span>
-                    <span class="entity-id">${opt.entity_id}</span>
-                  </label>
-                `;
-              })}
-            </div>
-          </div>
-        ` : ""}
+        ${this._renderChannels(channels)}
 
         ${this._renderEnergySection(device, energyLinks)}
 
@@ -813,7 +849,7 @@ class SberWizard extends LitElement {
         <input
           type="checkbox"
           .checked=${enabled}
-          @click=${(e) => { e.stopPropagation(); this._toggleLink(device, link); }}
+          @change=${() => this._toggleLink(device, link)}
         />
         <span class="link-role" title="${role.hint}">${role.text}</span>
         <span class="link-name">${link.friendly_name || link.entity_id}</span>
@@ -858,16 +894,16 @@ class SberWizard extends LitElement {
 
     return html`
       <div class="summary-block">
-        <div class="summary-line"><b>HA device:</b> ${device?.name || ""}</div>
+        <div class="summary-line"><b>${t(this.hass, "wizard.summary_device")}</b> ${device?.name || ""}</div>
         <div class="summary-line"><b>${t(this.hass, "wizard.summary_category")}</b> ${categoryLabel}</div>
         <div class="summary-line">
           <b>${t(this.hass, "wizard.adding")}</b> ${t(this.hass, "wizard.device_count", { count: this._pendingPrimaries.length })}${
-            this._added.size > 0 ? html` <span class="hint-inline">(${this._added.size} already added)</span>` : ""
+            this._added.size > 0 ? html` <span class="hint-inline">(${t(this.hass, "wizard.added_count", { count: this._added.size })})</span>` : ""
           }
         </div>
         <div class="summary-line"><b>${t(this.hass, "wizard.summary_linked")}</b> ${linkedCount}${
           isMulti && linkedCount > 0
-            ? html` <span class="hint-inline">(attached to first device only)</span>`
+            ? html` <span class="hint-inline">(${t(this.hass, "wizard.shared_links")})</span>`
             : ""
         }</div>
         ${energySummary
@@ -880,7 +916,7 @@ class SberWizard extends LitElement {
   }
 
   _renderPrimaryForm(primaryId, isMulti) {
-    const form = this._perPrimary[primaryId] || { name: "", slug: "", room: "" };
+    const form = this._perPrimary[primaryId] || { name: "", room: "" };
     /* Advisory only: the backend merely logs about non-Salut names, so the
      * wizard must not refuse to submit one (see _nameAdvice). */
     const advice = this._nameAdvice(form.name);
@@ -888,14 +924,12 @@ class SberWizard extends LitElement {
     const failure = (this._failed || []).find((f) => f.entity_id === primaryId);
     return html`
       <div class="primary-form ${isMulti ? "compact" : ""}">
-        ${isMulti
-          ? html`<div class="primary-form-header"><code>${primaryId}</code></div>`
-          : ""}
+        <div class="primary-form-header"><code>${this._renderId(primaryId)}</code></div>
         ${isAdded
-          ? html`<div class="outcome outcome-ok" role="status">✓ Already added — skipped on retry</div>`
+          ? html`<div class="outcome outcome-ok" role="status">${t(this.hass, "wizard.already_added")}</div>`
           : ""}
         ${failure
-          ? html`<div class="outcome outcome-fail" role="status">✗ Failed: ${failure.message}</div>`
+          ? html`<div class="outcome outcome-fail" role="status">${t(this.hass, "wizard.failed", { reason: failure.message })}</div>`
           : ""}
         <div class="field">
           <label>${isMulti ? t(this.hass, "wizard.name") : t(this.hass, "wizard.name_voice")}</label>
@@ -915,17 +949,12 @@ class SberWizard extends LitElement {
         </div>
 
         <div class="field">
-          <label>${t(this.hass, "wizard.device_id")}</label>
-          <input type="text" aria-label="${t(this.hass, 'wizard.device_id')}" .value=${form.slug} readonly />
-          ${isMulti ? "" : html`<div class="hint">${t(this.hass, "wizard.slug_hint")}</div>`}
-        </div>
-
-        <div class="field">
           <label>${t(this.hass, "wizard.room")}</label>
           <input
             type="text"
             aria-label="${t(this.hass, 'wizard.room_short')}"
             placeholder="${t(this.hass, 'wizard.room_example')}"
+            ?disabled=${isAdded}
             .value=${form.room}
             @input=${(e) => this._onPrimaryRoomInput(primaryId, e.target.value)}
           />
@@ -945,22 +974,22 @@ class SberWizard extends LitElement {
     const pending = this._pendingPrimaries.length;
     const finishLabel =
       this._failed.length > 0
-        ? `Retry ${pending} failed`
+        ? t(this.hass, "wizard.retry_count", { count: pending })
         : pending > 1
-          ? `Add ${pending} devices`
+          ? t(this.hass, "wizard.add_count", { count: pending })
           : t(this.hass, "wizard.finish");
 
     return html`
       <div class="dialog-footer">
         <div>
           ${this._step > 1
-            ? html`<button class="btn btn-secondary" @click=${this._goBack}>${t(this.hass, "wizard.back")}</button>`
+            ? html`<button class="btn btn-secondary" ?disabled=${this._loading} @click=${this._goBack}>${t(this.hass, "wizard.back")}</button>`
             : html`<span></span>`}
         </div>
         <div>
           ${this._step < 3
             ? html`<button class="btn btn-primary" ?disabled=${!canNext || this._loading} @click=${this._goNext}>
-                Next
+                ${t(this.hass, "wizard.next")}
               </button>`
             : html`<button class="btn btn-success" ?disabled=${!canFinish} @click=${this._finish}>
                 ${this._loading ? t(this.hass, "wizard.adding_progress") : finishLabel}
@@ -976,7 +1005,8 @@ class SberWizard extends LitElement {
       .dialog { width: 94%; max-width: 820px; max-height: 88vh; }
 
       .type-card:focus-visible,
-      .device-card:focus-visible {
+      .device-card-header:focus-visible,
+      .channel-toolbar button:focus-visible {
         outline: 2px solid var(--primary-color, #03a9f4);
         outline-offset: 2px;
       }
@@ -1075,46 +1105,51 @@ class SberWizard extends LitElement {
       .device-list { display: flex; flex-direction: column; gap: 10px; }
 
       .device-card {
-        border: 2px solid var(--divider-color, #e0e0e0);
+        border: 1px solid var(--divider-color, #e0e0e0);
         border-radius: 10px;
         background: var(--card-background-color, #fff);
-        cursor: pointer;
-        transition: border-color 0.15s, background 0.15s;
-        overflow: hidden;
+        transition: border-color 0.15s;
+        overflow-wrap: anywhere;
       }
-      .device-card:hover { border-color: var(--primary-color); }
-      .device-card.selected {
+      .device-card:not(.disabled):hover, .device-card.selected {
         border-color: var(--primary-color);
-        background: color-mix(in srgb, var(--primary-color) 6%, transparent);
       }
-      .device-card.disabled {
-        opacity: 0.55;
-        cursor: not-allowed;
-      }
-
+      .device-card.disabled { opacity: 0.65; }
+      .device-heading { display: flex; align-items: center; }
       .device-card-header {
-        padding: 12px 14px;
+        flex: 1; min-width: 0;
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 8px; padding: 12px 14px; border: 0; border-radius: 9px;
+        background: none; text-align: start; font: inherit; color: inherit;
+        cursor: pointer;
       }
-      .device-title { display: flex; flex-direction: column; gap: 2px; }
+      .device-card-header:disabled { cursor: default; }
+      .device-title { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
       .device-name { font-size: 14px; font-weight: 500; color: var(--primary-text-color); }
-      .device-subtitle { font-size: 12px; color: var(--secondary-text-color); }
-      .device-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-      .meta-chip {
-        display: inline-flex; align-items: center; gap: 4px;
-        padding: 2px 8px; border-radius: 4px;
-        font-size: 11px;
-        background: var(--secondary-background-color, #eee);
-        color: var(--secondary-text-color);
+      .device-subtitle, .manual-note { font-size: 12px; color: var(--secondary-text-color); }
+      .channel-count { flex: none; font-size: 12px; font-weight: 500; }
+      .device-card-body { padding: 0 12px; }
+      .device-card-body > :last-child { margin-bottom: 12px; }
+      .show-manual {
+        display: flex; align-items: center; gap: 8px;
+        font-size: 13px; min-height: 36px; cursor: pointer;
       }
-      .meta-chip-used {
-        background: var(--success-color, #4caf50);
-        color: #fff;
+      .channel-section { border-top: 1px solid var(--divider-color, #e0e0e0); }
+      .channel-toolbar {
+        display: flex; align-items: center; gap: 0 12px; flex-wrap: wrap;
+        padding: 6px 0; font-size: 12px;
       }
-
-      .device-card-body {
-        padding: 0 14px 12px 14px;
-        border-top: 1px dashed var(--divider-color, #e0e0e0);
-        margin-top: 2px;
+      .channel-toolbar span { margin-inline-end: auto; line-height: 28px; }
+      .channel-toolbar button {
+        border: none; background: none; color: var(--primary-text-color);
+        cursor: pointer; font-size: 13px; font-weight: 500; min-height: 36px;
+        padding: 0;
+      }
+      .channel-toolbar button:disabled { color: var(--secondary-text-color); cursor: default; }
+      .channel-toolbar button:enabled:hover { text-decoration: underline; }
+      .show-manual input, .primary-option input {
+        width: 18px; height: 18px; flex: none;
+        accent-color: var(--primary-color); cursor: pointer;
       }
 
       .expanded-section { margin-top: 10px; }
@@ -1132,13 +1167,12 @@ class SberWizard extends LitElement {
       .primary-options { display: flex; flex-direction: column; gap: 4px; }
       .primary-option {
         display: flex; align-items: center; gap: 8px;
-        padding: 4px 6px; font-size: 13px;
-        border-radius: 4px; cursor: pointer;
+        padding: 8px 6px; font-size: 14px;
+        border-radius: 6px; cursor: pointer;
       }
       .primary-option.selected {
         background: color-mix(in srgb, var(--primary-color) 10%, transparent);
       }
-      .primary-option input { cursor: pointer; }
 
       .link-row {
         display: flex; align-items: center; gap: 8px;
@@ -1156,6 +1190,7 @@ class SberWizard extends LitElement {
       }
       .link-name { flex: 1; min-width: 0; color: var(--primary-text-color); }
       .entity-id {
+        text-wrap: balance;
         font-family: monospace; font-size: 11px;
         color: var(--secondary-text-color);
       }
@@ -1172,17 +1207,14 @@ class SberWizard extends LitElement {
         background: var(--secondary-background-color, #f5f5f5);
         font-size: 13px;
       }
-      .summary-line { margin: 2px 0; color: var(--primary-text-color); }
+      .summary-line { margin: 3px 0; color: var(--primary-text-color); overflow-wrap: anywhere; }
+      .summary-line b { margin-inline-end: 4px; font-weight: 500; }
       .summary-line code {
         font-family: monospace; font-size: 12px;
         background: var(--card-background-color, #fff);
         padding: 1px 4px; border-radius: 3px;
       }
 
-      .multi-hint {
-        font-weight: 400; text-transform: none; letter-spacing: 0;
-        color: var(--secondary-text-color); margin-left: 6px;
-      }
       .hint-inline {
         font-size: 11px; color: var(--secondary-text-color); margin-left: 4px;
       }
@@ -1195,9 +1227,23 @@ class SberWizard extends LitElement {
       .primary-form.compact .field { margin-bottom: 8px; }
       .primary-form.compact .field:last-child { margin-bottom: 0; }
       .primary-form-header {
+        overflow-wrap: anywhere;
         margin: 0 0 8px 0;
         font-size: 11px; color: var(--secondary-text-color);
         font-family: monospace;
+      }
+      @media (max-width: 500px) {
+        .dialog { max-height: 94dvh; }
+        .body { padding: 8px 12px; }
+        .dialog-header, .dialog-footer { padding: 10px 12px; }
+        .dialog-header h2 { font-size: 16px; }
+        .stepper { padding: 10px; }
+        .step2-header { gap: 6px; margin-bottom: 6px; }
+        .channel-toolbar { justify-content: space-between; gap: 0 6px; }
+        .channel-toolbar span { flex-basis: 100%; }
+        .channel-toolbar button { min-height: 40px; }
+        .btn { min-height: 40px; }
+        .link-row { flex-wrap: wrap; }
       }
       .primary-form-header code {
         background: var(--card-background-color, #fff);

@@ -23,6 +23,15 @@ pytest tests/hacs/ -v -o asyncio_mode=auto
 pytest tests/hacs/ -v -o asyncio_mode=auto --cov=custom_components/sber_mqtt_bridge --cov-report=term-missing
 ```
 
+Проверки мастера используют Chromium с локальными модулями панели и тестовыми ответами WebSocket.
+Для запуска не нужны работающий HA, брокер или доступ к устройствам.
+
+```bash
+uv pip install --constraint=.github/workflows/constraints.txt playwright
+python -m playwright install chromium
+python -m pytest -q tests/browser/
+```
+
 ## Линтинг и форматирование
 
 ```bash

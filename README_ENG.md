@@ -72,11 +72,11 @@ The bridge polls nothing — every update is pushed:
 
 - Native HA integration -- installs via HACS, no addons required
 - Config Flow UI -- set up entirely from the HA interface
-- Bulk entity selection -- add all entities, by domain, by label, or pick individually
+- Review new channels in bulk, by domain, by label or one at a time
 - Entity type overrides -- change Sber category per entity via UI or YAML
 - **Entity Linking** -- link battery, humidity, temperature sensors to a primary device so one physical device = one Sber device
 - Auto-detection of related entities by shared `device_id` in the wizard
-- Smart deduplication -- when a device has both `light` and `switch` entities, only the richer one is exposed
+- Independent multi-gang outputs with automatic detection of `switch_as_x` conversions
 - Real-time state sync -- HA changes are instantly reflected in Sber (with 100ms debounce)
 - Voice control through all Sber assistants (Salut, Athena, Joy)
 - **28 Sber categories (27 device types + hub)** with automatic mapping
@@ -256,17 +256,20 @@ The first screen asks "What would you like to do?":
 
 | Mode | What it does |
 |------|--------------|
-| **Select entities manually** | Searchable list: checked entities are exposed, unchecked ones are removed from Sber |
-| **Add all entities by domain** | Adds the enabled entities of the chosen HA domains to the current selection. One entity is taken per HA device — the one Sber can control best (see "Smart deduplication") |
-| **Add entities by label** | Adds every supported entity carrying at least one of the chosen HA labels to the current selection |
-| **Add ALL supported entities** | **Replaces** the list with every supported entity (deduplicated per device) |
-| **Remove ALL entities** | Clears the list: the bridge publishes a config without devices and they disappear from the Sber app |
+| **Edit the list manually** | Add or remove individual entities, including service controls. Review the entire list before saving. |
+| **Add by domain** | Choose HA domains such as `light` and `fan`. |
+| **Add by label** | Find entities carrying at least one of the selected HA entity labels. |
+| **Review all available channels** | Review all new outputs. Pick sensors on a controllable device separately by domain or label. |
+| **Remove all entities from Sber** | Publish an empty configuration and remove every exported device from Sber. |
 
-**Smart deduplication** ("by domain" and "ALL" modes only): when an HA device registers several
-entities, e.g. `light.kitchen` and `switch.kitchen`, only one is added — the one with the highest
-domain priority: light > cover > climate > water_heater > humidifier > vacuum > media_player > fan >
-valve > lock > switch > script > button, input_boolean, input_button, scene, event > binary_sensor > sensor. Entities without an
-HA device are always added.
+Check the preview and uncheck unwanted channels. Bulk operations preserve earlier exports,
+including unavailable entries. If HA disables or replaces a channel during review, the
+bridge asks you to check the updated list again.
+
+Each output on a multi-gang switch can be exported independently. When HA converts a switch
+through `switch_as_x`, the bridge recommends the converted light or fan and skips the source
+switch. An existing export takes priority. Service controls and hidden entities remain available
+through manual selection.
 
 #### Entity type overrides
 
@@ -405,11 +408,12 @@ Entity Linking lets you attach auxiliary HA entities (battery sensor, signal str
 
 When adding a new device through the panel wizard:
 
-1. Select device type and primary entity.
-2. The wizard automatically detects related entities that share the same HA `device_id`.
-3. Compatible entities are pre-checked (shown in green). Incompatible ones are shown greyed out with "(not supported)".
-4. Set a name and confirm.
-5. Linked entities disappear from the available entities list — they are managed through the primary device.
+1. Choose **Light** for `light.*` channels or **Relay** for `switch.*` channels.
+2. Search by name, model or channel ID, for example `ts0013_channel_3`. Open the matching card.
+3. Pick individual channels or use **Select all channels**. To add a setting, enable
+   **Show service and hidden entities** and check it explicitly.
+4. Review the sensors. The first successfully added output receives the shared sensors.
+5. Give each channel a name and a room. If any requests fail, retry sends only the failed ones.
 
 Linked entity data (battery level, signal strength, etc.) is included in every Sber state publish for the primary device. State changes of a linked entity trigger an immediate republish of the primary device's state.
 
@@ -531,7 +535,7 @@ them removed automatically, clear the list **before** deleting the entry, while 
 connected:
 
 1. Delete the devices in the **Sber Bridge** panel table, or open **Configure** >
-   **Advanced entity management (fallback)** > **Entity selection** > **Remove ALL entities**.
+   **Advanced entity management (fallback)** > **Entity selection** > **Remove all entities from Sber**.
 2. The bridge publishes a config without devices, and the cloud removes them from the app.
 3. Check that the devices are gone from the app, then continue with the next step.
 

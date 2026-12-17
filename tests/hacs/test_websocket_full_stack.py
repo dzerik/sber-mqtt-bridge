@@ -53,8 +53,8 @@ from unittest.mock import patch
 import aiomqtt
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -605,6 +605,102 @@ class TestStatusModule:
 
 class TestDevicesGroupedModule:
     """``devices_grouped.py`` — the add-device wizard."""
+
+    @pytest.mark.parametrize(
+        ("channels", "platform", "path"), [(3, "zha", "wizard"), (2, "zha", "by_domain"), (3, "mqtt", "add_all")]
+    )
+    async def test_multichannel_exports_independent_switches(
+        self,
+        hass: HomeAssistant,
+        admin: Any,
+        entry: MockConfigEntry,
+        transport: RecordingTransport,
+        channels: int,
+        platform: str,
+        path: str,
+    ) -> None:
+        """Exercise HA discovery, hot apply, the MQTT config and separate state vectors (#96)."""
+        owner = MockConfigEntry(domain=platform)
+        owner.add_to_hass(hass)
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=owner.entry_id,
+            identifiers={(platform, "tuya-96")},
+            name="Выключатель",
+            manufacturer="_TZ3000_09gto2zn",
+            model="TS0013",
+        )
+        ids = []
+        for n in range(1, channels + 1):
+            ent = er.async_get(hass).async_get_or_create(
+                "light",
+                platform,
+                f"channel_{n}",
+                suggested_object_id=f"tz3000_09gto2zn_ts0013_channel_{n}",
+                config_entry=owner,
+                device_id=device.id,
+                original_name=f"Клавиша {n}",
+                capabilities={"supported_color_modes": ["onoff"]},
+            )
+            ids.append(ent.entity_id)
+            hass.states.async_set(
+                ent.entity_id,
+                "on" if n == 2 else "off",
+                {"friendly_name": f"Клавиша {n}", "supported_color_modes": ["onoff"]},
+            )
+        await hass.async_block_till_done()
+        bridge = entry.runtime_data.bridge
+        if path == "wizard":
+            for i, eid in enumerate(ids):
+                result = await ok(admin, "list_devices_for_category", category="light")
+                card = next(g for g in result["devices"] if g["device_id"] == device.id)
+                offers = [card["primary"], *card["primary_alternatives"]]
+                assert {o["entity_id"] for o in offers} == set(ids[i:])
+                assert not card["already_exposed"]
+                added = await ok(
+                    admin,
+                    "add_ha_device",
+                    device_id=device.id,
+                    primary_entity_id=eid,
+                    category="light",
+                    name=f"Клавиша {i + 1}",
+                    room=f"Комната {i + 1}",
+                )
+                assert added["success"]
+                await hass.async_block_till_done()
+        else:
+            flow = hass.config_entries.options
+            fid = (await flow.async_init(entry.entry_id))["flow_id"]
+            await flow.async_configure(fid, {"action": "advanced"})
+            await flow.async_configure(fid, {"next_step_id": "select_entities_menu"})
+            preview = await flow.async_configure(fid, {"selection_mode": path})
+            if path == "by_domain":
+                preview = await flow.async_configure(fid, {"domains": ["light"]})
+            assert preview["step_id"] == "bulk_preview"
+            await flow.async_configure(fid, {"additions": ids})
+            await hass.async_block_till_done()
+        assert entry.runtime_data.bridge is bridge
+        assert set(entry.options[CONF_EXPOSED_ENTITIES]) == {LAMP, *ids}
+        transport.published.clear()
+        await ok(admin, "republish")
+        await hass.async_block_till_done()
+        configs = [json.loads(body) for topic, body in transport.published if topic == CONFIG_TOPIC]
+        final = [d for d in configs[-1]["devices"] if d["id"] in ids]
+        assert len(final) == channels
+        assert {d["id"] for d in final} == set(ids)
+        if path == "wizard":
+            actual = {d["id"]: (d["name"], d["room"]) for d in final}
+            assert actual == {eid: (f"Клавиша {n}", f"Комната {n}") for n, eid in enumerate(ids, 1)}
+        states = json.loads((await ok(admin, "raw_states"))["payload"])["devices"]
+        for n, eid in enumerate(ids, start=1):
+            values = {s["key"]: s["value"] for s in states[eid]["states"]}
+            assert values["on_off"]["bool_value"] is (n == 2)
+
+        calls = async_mock_service(hass, "light", "turn_on")
+        command = json.loads(_command_payload())["devices"][LAMP]
+        payload = json.dumps({"devices": {ids[-1]: command}})
+        await ok(admin, "inject_sber_message", topic="commands", payload=payload)
+        await hass.async_block_till_done()
+        assert [c.data["entity_id"] for c in calls] == [ids[-1]]
 
     async def test_list_categories_contains_light(self, admin: Any) -> None:
         result = await ok(admin, "list_categories")
@@ -2110,10 +2206,10 @@ class TestDiagnosticEntities:
     async def test_own_entities_are_never_offered_for_export(
         self, hass: HomeAssistant, entry: MockConfigEntry, admin: Any
     ) -> None:
-        from custom_components.sber_mqtt_bridge.config_flow import _get_entities_by_domains
+        from custom_components.sber_mqtt_bridge.entity_selection import SelectionCatalog
 
         own = set(self._own_entity_ids(hass, entry).values())
-        assert not own & set(_get_entities_by_domains(hass, ["binary_sensor", "sensor"]))
+        assert not own & set(SelectionCatalog(hass, set()).bulk(["binary_sensor", "sensor"]).additions)
         for category in ("sensor_temp", "relay"):
             result = await ok(admin, "list_devices_for_category", category=category)
             offered = {d["primary"]["entity_id"] for d in result["devices"]}

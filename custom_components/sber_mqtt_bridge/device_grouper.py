@@ -28,7 +28,6 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .const import DOMAIN
 from .devices.base_entity import (
     ENERGY_LINK_ROLES,
     BaseEntity,
@@ -36,6 +35,7 @@ from .devices.base_entity import (
     resolve_link_role,
     resolve_link_role_for,
 )
+from .entity_selection import SelectionCatalog
 from .sber_entity_map import (
     CATEGORY_DOMAIN_MAP,
     CategorySpec,
@@ -243,6 +243,7 @@ class GroupedEntity:
     origin_device_name: str | None = None
     already_exposed: bool = False
     preselected: bool = False
+    manual_reason: str | None = None
 
     def to_dict(self) -> dict:
         """Serialize to a JSON-safe dict for the WebSocket response."""
@@ -260,6 +261,7 @@ class GroupedEntity:
             "origin_device_name": self.origin_device_name,
             "already_exposed": self.already_exposed,
             "preselected": self.preselected,
+            **({"manual_reason": self.manual_reason} if self.manual_reason else {}),
         }
 
 
@@ -341,6 +343,7 @@ class HaDeviceGrouper:
         self._entity_reg = er.async_get(hass)
         self._device_reg = dr.async_get(hass)
         self._area_reg = ar.async_get(hass)
+        self._catalog = SelectionCatalog(hass, self._exposed, self._entity_reg, self._device_reg)
 
     # ------------------------------------------------------------------
     # Public API
@@ -358,7 +361,7 @@ class HaDeviceGrouper:
 
         Returns:
             List of :class:`DeviceGroup`, sorted by
-            ``(not already_exposed, area, device.name)``.  Empty when no
+            ``(already_exposed, manual_only, area, device.name)``.  Empty when no
             devices can be promoted to this category.
         """
         spec = CATEGORY_DOMAIN_MAP.get(sber_category)
@@ -369,10 +372,7 @@ class HaDeviceGrouper:
         # Group all enabled entities by device_id for O(1) sibling lookup
         entities_by_device: dict[str, list[er.RegistryEntry]] = {}
         orphan_entries: list[er.RegistryEntry] = []
-        for entry in self._entity_reg.entities.values():
-            # The bridge's own diagnostic entities are never exported to Sber.
-            if entry.disabled_by is not None or entry.platform == DOMAIN:
-                continue
+        for entry in self._catalog.entries:
             if entry.device_id is None:
                 orphan_entries.append(entry)
             else:
@@ -409,7 +409,8 @@ class HaDeviceGrouper:
 
         results.sort(
             key=lambda g: (
-                1 if g.already_exposed else 0,
+                g.already_exposed,
+                g.primary.manual_reason is not None,
                 g.area or "~",
                 g.name.casefold(),
             )
@@ -446,8 +447,8 @@ class HaDeviceGrouper:
 
         device_entries: list[er.RegistryEntry] = []
         entities_by_device: dict[str, list[er.RegistryEntry]] = {}
-        for entry in self._entity_reg.entities.values():
-            if entry.device_id is None or entry.disabled_by is not None:
+        for entry in self._catalog.entries:
+            if entry.device_id is None:
                 continue
             entities_by_device.setdefault(entry.device_id, []).append(entry)
             if entry.device_id == device_id:
@@ -527,7 +528,12 @@ class HaDeviceGrouper:
         # keeps multi-gang switches out of the "Not usable" section where
         # they would otherwise leak as duplicates of the alternatives row.
         alternative_ids = {entry.entity_id for entry in alternative_entries}
-        sibling_pool = [entry for entry in device_entries if entry.entity_id not in alternative_ids]
+        sibling_pool = [
+            entry
+            for entry in device_entries
+            if entry.entity_id not in alternative_ids
+            and not (entry.entity_id in self._exposed and spec.matches(entry.domain, effective_device_class(entry)))
+        ]
         linked_native, unsupported = self._classify_native_siblings(
             device_entries=sibling_pool,
             primary_entity_id=primary_entry.entity_id,
@@ -640,8 +646,16 @@ class HaDeviceGrouper:
             pinned = next((entry for entry in matching if entry.entity_id == primary_entity_id), None)
             if pinned is not None:
                 return pinned, [entry for entry in matching if entry.entity_id != primary_entity_id]
+        # Real outputs precede configuration, hidden and represented entries.
+        matching.sort(key=lambda e: self._catalog.manual_reason(e) is not None)
         unexposed = [entry for entry in matching if entry.entity_id not in self._exposed]
         if unexposed:
+            # When only service controls are left, keep the already added
+            # regular channels visible (disabled) in the default view.
+            if self._catalog.manual_reason(unexposed[0]):
+                unexposed.extend(
+                    e for e in matching if e.entity_id in self._exposed and not self._catalog.manual_reason(e)
+                )
             return unexposed[0], unexposed[1:]
         # Every channel already added — keep the device visible but flagged.
         return matching[0], matching[1:]
@@ -829,6 +843,7 @@ class HaDeviceGrouper:
             matches = categories_for_domain(entry.domain, dc)
             auto_category = matches[0] if matches else None
 
+        manual_reason = self._catalog.manual_reason(entry) if role is EntityRole.PRIMARY else None
         return GroupedEntity(
             entity_id=entry.entity_id,
             domain=entry.domain,
@@ -842,7 +857,8 @@ class HaDeviceGrouper:
             origin_device_id=origin_device_id,
             origin_device_name=origin_device_name,
             already_exposed=entry.entity_id in self._exposed,
-            preselected=preselected,
+            preselected=preselected and not manual_reason,
+            manual_reason=manual_reason,
         )
 
     # ------------------------------------------------------------------

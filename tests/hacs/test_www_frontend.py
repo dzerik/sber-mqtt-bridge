@@ -847,9 +847,11 @@ _WIZARD_METHODS = ["_pendingPrimaries", "_finish", "_emitComplete", "_errorText"
 _WIZARD_HARNESS = """
 const PANEL_STRINGS = {
   "gate_options.missing_required_role": "Свяжите датчик положения ворот",
+  "wizard.partial_failure": "Added {added} of {total}",
+  "wizard.all_failed": "Nothing was added",
 };
-function t(hass, key) {
-  return PANEL_STRINGS[key] ?? key;
+function t(hass, key, args = {}) {
+  return (PANEL_STRINGS[key] ?? key).replace(/[{](\\w+)[}]/g, (_, k) => args[k]);
 }
 """
 

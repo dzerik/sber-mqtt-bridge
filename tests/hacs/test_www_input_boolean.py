@@ -70,10 +70,9 @@ row.hass = hass;
 row.device = { entity_id: entityId, sber_category: 'relay', name: 'Test' };
 row.categories = ['relay', 'scenario_button'];
 const card = wizard._renderDeviceCard({ device_id: 'entity:' + entityId, name: 'Test', primary: { entity_id: entityId } });
-const stopped = [];
-listeners(card, 'click')[1]({ stopPropagation: () => stopped.push('click') });
-listeners(card, 'keydown')[1]({ stopPropagation: () => stopped.push('keydown') });
-console.log(JSON.stringify({ wizard: text(card), row: text(row.render()), stopped }));
+// The hint is a sibling button. Only the device button selects, with native keyboard handling.
+console.log(JSON.stringify({ wizard: text(card), row: text(row.render()),
+    clicks: listeners(card, "click").length, keydowns: listeners(card, "keydown").length }));
 """.replace("__DOMAIN__", domain),
         language,
     )
@@ -85,7 +84,8 @@ console.log(JSON.stringify({ wizard: text(card), row: text(row.render()), stoppe
         assert "aria-label=" in rendered
         assert "ⓘ" in rendered
         assert "input-boolean-hint" not in rendered
-    assert out["stopped"] == ["click", "keydown"]
+    assert out["clicks"] == 1
+    assert out["keydowns"] == 0
 
 
 @pytest.mark.parametrize("category", ["relay", "scenario_button"])

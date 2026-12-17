@@ -23,6 +23,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import device_registry as dr
@@ -43,6 +44,8 @@ from custom_components.sber_mqtt_bridge.const import (
     CONF_SBER_PORT,
     DOMAIN,
 )
+from custom_components.sber_mqtt_bridge.device_grouper import HaDeviceGrouper
+from custom_components.sber_mqtt_bridge.entity_selection import SelectionCatalog
 from custom_components.sber_mqtt_bridge.sber_entity_map import (
     CATEGORY_DOMAIN_MAP,
     CATEGORY_UI_META,
@@ -132,12 +135,7 @@ def test_supported_domains_is_the_union_of_category_domains() -> None:
 
 
 def test_domain_priority_covers_every_supported_domain() -> None:
-    """Deduplication must rank every exportable domain.
-
-    A domain missing from ``DOMAIN_PRIORITY`` falls back to 0 and loses to
-    any sibling entity on the same device, so "add all" would silently
-    drop it.
-    """
+    """The preview must have a sort order for every exportable domain."""
     assert set(cf.DOMAIN_PRIORITY) == set(SUPPORTED_DOMAINS)
 
 
@@ -150,7 +148,7 @@ def test_domain_labels_cover_every_supported_domain() -> None:
 
 
 def test_controllable_domains_outrank_read_only_ones() -> None:
-    """Read-only telemetry must never win deduplication over control."""
+    """Read-only telemetry should follow controllable entities in the preview."""
     for controllable in ("lock", "switch", "light", "fan", "media_player"):
         assert cf.DOMAIN_PRIORITY[controllable] > cf.DOMAIN_PRIORITY["sensor"]
         assert cf.DOMAIN_PRIORITY[controllable] > cf.DOMAIN_PRIORITY["binary_sensor"]
@@ -250,7 +248,7 @@ async def test_add_all_keeps_the_lock_not_its_battery_sensor(hass: HomeAssistant
         original_device_class="battery",
     )
 
-    selected = cf._get_entities_by_domains(hass, SUPPORTED_DOMAINS)
+    selected = list(SelectionCatalog(hass, set()).bulk(SUPPORTED_DOMAINS).additions)
 
     assert selected == ["lock.front_door"]
 
@@ -271,7 +269,7 @@ async def test_add_all_keeps_the_switch_not_its_power_sensor(hass: HomeAssistant
         original_device_class="power",
     )
 
-    assert cf._get_entities_by_domains(hass, SUPPORTED_DOMAINS) == ["switch.plug"]
+    assert list(SelectionCatalog(hass, set()).bulk(SUPPORTED_DOMAINS).additions) == ["switch.plug"]
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -282,7 +280,7 @@ async def test_entities_without_device_are_never_deduplicated(hass: HomeAssistan
     ent_reg.async_get_or_create("light", "demo", "a", suggested_object_id="a")
     ent_reg.async_get_or_create("light", "demo", "b", suggested_object_id="b")
 
-    assert cf._get_entities_by_domains(hass, ["light"]) == ["light.a", "light.b"]
+    assert list(SelectionCatalog(hass, set()).bulk(["light"]).additions) == ["light.a", "light.b"]
 
 
 # ---------------------------------------------------------------------------
@@ -359,7 +357,7 @@ async def test_manual_selection_keeps_overrides_links_and_settings(hass: HomeAss
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_add_all_merges_registry_entities_and_keeps_settings(hass: HomeAssistant, no_real_setup) -> None:
-    """ "Add ALL" writes the deduplicated registry scan, settings untouched."""
+    """Adding a new device must preserve earlier choices, including missing entities."""
     entry = _add_entry(hass, dict(FULL_OPTIONS))
     device = _make_device(hass, entry, "intercom_dev")
     ent_reg = er.async_get(hass)
@@ -367,10 +365,13 @@ async def test_add_all_merges_registry_entities_and_keeps_settings(hass: HomeAss
 
     flow_id = await _open_entity_menu(hass, entry)
     result = await hass.config_entries.options.async_configure(flow_id, {"selection_mode": "add_all"})
+    assert result["step_id"] == "bulk_preview"
+    assert dict(entry.options) == FULL_OPTIONS
+    result = await hass.config_entries.options.async_configure(flow_id, {"additions": ["lock.front_door"]})
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options[CONF_EXPOSED_ENTITIES] == ["lock.front_door"]
+    assert entry.options[CONF_EXPOSED_ENTITIES] == ["light.living_room", "lock.front_door"]
     assert entry.options[CONF_ENTITY_LINKS] == FULL_OPTIONS[CONF_ENTITY_LINKS]
     assert entry.options[CONF_DEBOUNCE_DELAY] == 0.7
 
@@ -394,6 +395,9 @@ async def test_by_domain_selection_merges_and_keeps_settings(hass: HomeAssistant
     assert labels["lock"] == f"{cf.DOMAIN_LABELS['lock']} (1)"
 
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"domains": ["lock"]})
+    assert result["step_id"] == "bulk_preview"
+    assert dict(entry.options) == FULL_OPTIONS
+    result = await hass.config_entries.options.async_configure(flow_id, {"additions": ["lock.front_door"]})
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -415,12 +419,207 @@ async def test_by_label_selection_merges_and_keeps_settings(hass: HomeAssistant,
     assert result["step_id"] == "select_labels"
 
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"labels": ["sber"]})
+    assert result["step_id"] == "bulk_preview"
+    assert dict(entry.options) == FULL_OPTIONS
+    result = await hass.config_entries.options.async_configure(flow_id, {"additions": ["light.hall"]})
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_EXPOSED_ENTITIES] == ["light.hall", "light.living_room"]
     assert entry.options[CONF_ENTITY_LINKS] == FULL_OPTIONS[CONF_ENTITY_LINKS]
     assert entry.options[CONF_DEBOUNCE_DELAY] == 0.7
+
+
+# Channel recommendations and the final review
+
+
+@pytest.mark.parametrize("mode", ["by_domain", "by_label", "add_all"])
+async def test_bulk_reviews_each_new_channel_and_honours_the_final_selection(hass, no_real_setup, mode):
+    """TS0013 has three independent outputs and one pre-existing assignment."""
+    ids = [f"light.tz3000_09gto2zn_ts0013_channel_{n}" for n in range(1, 4)]
+    entry = _add_entry(hass, {**FULL_OPTIONS, CONF_EXPOSED_ENTITIES: [ids[1]]})
+    device = _make_device(hass, entry, "ts0013")
+    registry = er.async_get(hass)
+    for eid in ids:
+        registry.async_get_or_create("light", "zha", eid, suggested_object_id=eid.split(".")[1], device_id=device.id)
+        registry.async_update_entity(eid, labels={"salute"})
+    fid = await _open_entity_menu(hass, entry)
+    submit = hass.config_entries.options.async_configure
+    step = await submit(fid, {"selection_mode": mode})
+    if mode != "add_all":
+        step = await submit(fid, {"domains": ["light"]} if mode == "by_domain" else {"labels": ["salute"]})
+    assert step["type"] is FlowResultType.FORM
+    assert step["step_id"] == "bulk_preview"
+    assert entry.options[CONF_EXPOSED_ENTITIES] == [ids[1]]
+    assert [o["value"] for o in step["data_schema"].schema["additions"].config["options"]] == [ids[0], ids[2]]
+    field = next(iter(step["data_schema"].schema))
+    assert field.description["suggested_value"] == [ids[0], ids[2]]
+    # Another user adds something in the panel while the preview is open.
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_EXPOSED_ENTITIES: [ids[1], "fan.hood"]}
+    )
+    await submit(fid, {"additions": [ids[2]]})
+    assert set(entry.options[CONF_EXPOSED_ENTITIES]) == {ids[1], ids[2], "fan.hood"}
+    assert entry.options[CONF_ENTITY_LINKS] == FULL_OPTIONS[CONF_ENTITY_LINKS]
+
+
+@pytest.mark.parametrize("as_uuid", [False, True])
+async def test_real_switch_as_x_links_hide_only_the_wrapped_outputs(hass, as_uuid):
+    """Light, fan and an independent relay share a device. Names give no mapping clues."""
+    entry = _add_entry(hass, {})
+    device = _make_device(hass, entry, "mixed")
+    registry = er.async_get(hass)
+    for name in ("left", "right", "extra"):
+        registry.async_get_or_create("switch", "mqtt", name, suggested_object_id=name, device_id=device.id)
+    for uid, name, domain in (("left", "counter", "light"), ("right", "hood", "fan")):
+        source = registry.async_get(f"switch.{uid}")
+        alias = MockConfigEntry(domain="switch_as_x", options={"entity_id": source.id if as_uuid else source.entity_id})
+        alias.add_to_hass(hass)
+        registry.async_get_or_create(
+            domain, "switch_as_x", name, device_id=device.id, suggested_object_id=name, config_entry=alias
+        )
+    assert set(SelectionCatalog(hass, set()).bulk(SUPPORTED_DOMAINS).additions) == {
+        "light.counter",
+        "fan.hood",
+        "switch.extra",
+    }
+    assert list(SelectionCatalog(hass, set()).bulk(["switch"]).additions) == ["switch.extra"]
+    group = HaDeviceGrouper(hass).list_for_category("relay")[0]
+    assert group.primary.entity_id == "switch.extra"
+    assert {c.to_dict()["manual_reason"] for c in group.primary_alternatives} == {"represented"}
+    registry.async_update_entity("light.counter", disabled_by=er.RegistryEntryDisabler.USER)
+    assert set(SelectionCatalog(hass, set()).bulk(SUPPORTED_DOMAINS).additions) == {
+        "switch.left",
+        "fan.hood",
+        "switch.extra",
+    }
+
+
+async def test_technical_switches_never_preempt_real_controls(hass):
+    """Settings, diagnostics and hidden entries remain available in the manual picker."""
+    entry = _add_entry(hass, {})
+    device = _make_device(hass, entry, "relay")
+    registry = er.async_get(hass)
+    for name, category in (
+        ("backlight", EntityCategory.CONFIG),
+        ("led", EntityCategory.DIAGNOSTIC),
+        ("hidden", None),
+        ("a", None),
+        ("b", None),
+    ):
+        reg = registry.async_get_or_create(
+            "switch", "mqtt", name, device_id=device.id, suggested_object_id=name, entity_category=category
+        )
+        registry.async_update_entity(reg.entity_id, labels={"salute"})
+    registry.async_update_entity("switch.hidden", hidden_by=er.RegistryEntryHider.USER)
+    assert list(SelectionCatalog(hass, set()).bulk(["switch"]).additions) == ["switch.a", "switch.b"]
+    assert list(SelectionCatalog(hass, set()).bulk(SUPPORTED_DOMAINS, ["salute"]).additions) == ["switch.a", "switch.b"]
+    group = HaDeviceGrouper(hass).list_for_category("relay")[0]
+    assert group.primary.entity_id == "switch.a"
+    assert {c.entity_id: c.to_dict().get("manual_reason") for c in group.primary_alternatives} == {
+        "switch.backlight": "config",
+        "switch.led": "diagnostic",
+        "switch.hidden": "hidden",
+        "switch.b": None,
+    }
+
+
+async def test_only_settings_left_preserves_added_channels_and_explains_them(hass):
+    """The normal view still has a disabled card after the last channel is added."""
+    entry = _add_entry(hass, {})
+    device = _make_device(hass, entry, "paired")
+    registry = er.async_get(hass)
+    for name in ("left", "right", "backlight_mode"):
+        registry.async_get_or_create(
+            "switch",
+            "mqtt",
+            name,
+            device_id=device.id,
+            suggested_object_id=name,
+            entity_category=EntityCategory.CONFIG if name == "backlight_mode" else None,
+        )
+    ids = {"switch.left", "switch.right"}
+    group = HaDeviceGrouper(hass, ids).list_for_category("relay")[0]
+    assert group.primary.manual_reason == "config"
+    assert not group.primary.preselected
+    assert {e.entity_id for e in group.primary_alternatives if e.already_exposed} == ids
+    assert not group.unsupported
+    catalog = SelectionCatalog(hass, ids)
+    assert catalog.selectable() == []
+    assert catalog.bulk(SUPPORTED_DOMAINS).skipped == {"config": 1}
+
+
+async def test_switch_presentation_priority_and_recovery(hass):
+    """A saved source wins. Hidden or broken wrappers cannot hide unrelated switches."""
+    registry = er.async_get(hass)
+    source = registry.async_get_or_create("switch", "mqtt", "sw", suggested_object_id="sw")
+    for name, domain, options in (
+        ("x", "light", {"entity_id": source.id}),
+        ("y", "fan", {"entity_id": source.id}),
+        ("z", "fan", {}),
+    ):
+        alias = MockConfigEntry(domain="switch_as_x", options=options)
+        alias.add_to_hass(hass)
+        registry.async_get_or_create(domain, "switch_as_x", name, suggested_object_id=name, config_entry=alias)
+    assert list(SelectionCatalog(hass, set()).bulk(SUPPORTED_DOMAINS).additions) == ["light.x", "fan.z"]
+    assert list(SelectionCatalog(hass, {"switch.sw"}).bulk(SUPPORTED_DOMAINS).additions) == ["fan.z"]
+    assert list(SelectionCatalog(hass, {"fan.y"}).bulk(SUPPORTED_DOMAINS).additions) == ["fan.z"]
+    registry.async_update_entity("light.x", hidden_by=er.RegistryEntryHider.USER)
+    assert list(SelectionCatalog(hass, set()).bulk(SUPPORTED_DOMAINS).additions) == ["fan.y", "fan.z"]
+
+
+async def test_explicit_sensors_and_manual_controls_are_still_available(hass, no_real_setup):
+    """Full discovery suppresses telemetry. Explicit sensor and manual selections win."""
+    entry = _add_entry(hass, dict(FULL_OPTIONS))
+    device = _make_device(hass, entry, "plug")
+    registry = er.async_get(hass)
+    registry.async_get_or_create("switch", "mqtt", "plug", suggested_object_id="plug", device_id=device.id)
+    registry.async_get_or_create(
+        "sensor", "mqtt", "temp", suggested_object_id="temp", device_id=device.id, original_device_class="temperature"
+    )
+    registry.async_update_entity("sensor.temp", labels={"room"})
+    registry.async_get_or_create(
+        "switch", "mqtt", "led", suggested_object_id="led", entity_category=EntityCategory.CONFIG
+    )
+    registry.async_get_or_create(
+        "switch", "mqtt", "off", suggested_object_id="off", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    registry.async_get_or_create("switch", DOMAIN, "own", suggested_object_id="own")
+    catalog = SelectionCatalog(hass, {"switch.plug"})
+    assert catalog.bulk(SUPPORTED_DOMAINS).skipped == {"config": 1, "telemetry": 1}
+    assert list(catalog.bulk(["sensor"]).additions) == ["sensor.temp"]
+    assert list(catalog.bulk(SUPPORTED_DOMAINS, ["room"]).additions) == ["sensor.temp"]
+    fid = await _open_entity_menu(hass, entry)
+    submit = hass.config_entries.options.async_configure
+    form = await submit(fid, {"selection_mode": "manual"})
+    selector = form["data_schema"].schema[CONF_EXPOSED_ENTITIES]
+    assert set(selector.config["exclude_entities"]) >= {"switch.own", "switch.off"}
+    await submit(fid, {CONF_EXPOSED_ENTITIES: ["switch.led"]})
+    assert entry.options[CONF_EXPOSED_ENTITIES] == ["switch.led"]
+
+
+@pytest.mark.parametrize("change", ["disable", "replace"])
+async def test_preview_does_not_add_a_disabled_channel_or_newly_created_entities(hass, no_real_setup, change):
+    """The preview is an upper bound and never removes the previous export."""
+    entry = _add_entry(hass, dict(FULL_OPTIONS))
+    registry = er.async_get(hass)
+    registry.async_get_or_create("light", "demo", "lamp", suggested_object_id="lamp")
+    fid = await _open_entity_menu(hass, entry)
+    submit = hass.config_entries.options.async_configure
+    preview = await submit(fid, {"selection_mode": "add_all"})
+    assert preview["step_id"] == "bulk_preview"
+    if change == "disable":
+        registry.async_update_entity("light.lamp", disabled_by=er.RegistryEntryDisabler.USER)
+    else:
+        registry.async_remove("light.lamp")
+        registry.async_get_or_create("light", "demo", "different", suggested_object_id="lamp")
+    registry.async_get_or_create("light", "demo", "new", suggested_object_id="new")
+    result = await submit(fid, {"additions": ["light.lamp"]})
+    assert result["step_id"] == "bulk_preview"
+    assert result["errors"].get("base")
+    assert dict(entry.options) == FULL_OPTIONS
+    await submit(fid, {})
+    assert dict(entry.options) == FULL_OPTIONS
 
 
 # ---------------------------------------------------------------------------
@@ -704,6 +903,9 @@ async def test_label_choice_offers_and_adds_only_exportable_entities(hass: HomeA
     assert offered == ["sber"]
 
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"labels": ["sber"]})
+    assert result["step_id"] == "bulk_preview"
+    assert [o["value"] for o in result["data_schema"].schema["additions"].config["options"]] == ["light.hall"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"additions": ["light.hall"]})
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -729,15 +931,15 @@ async def test_label_choice_without_any_labels_closes_unchanged(hass: HomeAssist
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_add_all_keeps_the_richest_entity_whatever_the_registry_order(hass: HomeAssistant) -> None:
-    """A switch registered before the light of the same device is replaced by the light."""
+async def test_add_all_keeps_distinct_outputs_with_the_same_object_id(hass: HomeAssistant) -> None:
+    """Matching object IDs do not imply switch_as_x. The light ranks first."""
     entry = _add_entry(hass, {})
     device = _make_device(hass, entry, "kitchen_dev")
     ent_reg = er.async_get(hass)
     ent_reg.async_get_or_create("switch", "demo", "kitchen_sw", device_id=device.id, suggested_object_id="kitchen")
     ent_reg.async_get_or_create("light", "demo", "kitchen_light", device_id=device.id, suggested_object_id="kitchen")
 
-    assert cf._get_entities_by_domains(hass, SUPPORTED_DOMAINS) == ["light.kitchen"]
+    assert list(SelectionCatalog(hass, set()).bulk(SUPPORTED_DOMAINS).additions) == ["light.kitchen", "switch.kitchen"]
 
 
 @pytest.mark.asyncio(loop_scope="function")

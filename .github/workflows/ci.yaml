@@ -46,6 +46,27 @@ jobs:
       - name: Codegen drift check
         run: python tools/codegen.py --check
 
+  wizard:
+    name: Wizard (Chromium)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install browser test dependencies
+        run: |
+          uv pip install --constraint=.github/workflows/constraints.txt pytest playwright
+          python -m playwright install --with-deps chromium
+      - name: Test channel selection
+        run: python -m pytest -q tests/browser/
+
   test:
     name: Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
