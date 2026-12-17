@@ -192,7 +192,9 @@ async def _add_device(
         patch(f"{_WS_MODULE}.get_config_entry", return_value=entry),
         patch(f"{_WS_MODULE}.get_bridge", return_value=bridge),
         patch("homeassistant.helpers.entity_registry.async_get", return_value=entity_reg),
+        patch("homeassistant.helpers.device_registry.async_get") as devices,
     ):
+        devices.return_value.async_get.side_effect = _make_device
         await dispatch(ws_add_ha_device, hass_, connection_, msg)
     return entry
 

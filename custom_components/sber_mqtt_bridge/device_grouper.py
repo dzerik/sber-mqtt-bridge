@@ -382,11 +382,9 @@ class HaDeviceGrouper:
         results: list[DeviceGroup] = []
 
         # Regular device-backed entities
-        for device in self._device_reg.devices.values():
-            if device.disabled_by is not None:
-                continue
-            device_entries = entities_by_device.get(device.id, [])
-            if not device_entries:
+        for device_id, device_entries in entities_by_device.items():
+            device = self._device_reg.async_get(device_id)
+            if device is None or device.disabled_by is not None:
                 continue
 
             group = self._build_group(

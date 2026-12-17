@@ -56,11 +56,9 @@ def available_for_export(entry: er.RegistryEntry, devices: dr.DeviceRegistry) ->
     """Check hard exclusions for both discovery and last-minute wizard validation."""
     if entry.platform == DOMAIN or entry.disabled_by is not None:
         return False
-    return (
-        not entry.device_id
-        or entry.device_id not in devices.devices
-        or devices.devices[entry.device_id].disabled_by is None
-    )
+    # Mapping access triggers HA's deprecation checks on every entity lookup.
+    device = devices.async_get(entry.device_id) if entry.device_id else None
+    return device is None or device.disabled_by is None
 
 
 def switch_source(hass: HomeAssistant, registry: er.EntityRegistry, entry: er.RegistryEntry) -> str | None:
