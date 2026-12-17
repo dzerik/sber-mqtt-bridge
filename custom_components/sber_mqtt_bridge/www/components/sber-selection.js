@@ -10,6 +10,8 @@ const { buttonStyles, filterInputStyles, dialogStyles } = await import(`../share
 const { linkRoleLabel } = await import(`../link-roles.js${_q}`);
 const { SelectionPlan } = await import(`../selection-plan.js${_q}`);
 
+await import(`./sber-label-rules.js${_q}`);
+
 class SberSelection extends LitElement {
   static properties = {
     hass: { attribute: false }, categories: { attribute: false }, method: { type: String },
@@ -166,6 +168,14 @@ class SberSelection extends LitElement {
     const count = this._scope.size ? this._matches().length : 0;
     return html`
       <div class="body" tabindex="-1">
+        ${this.method === "labels" ? html`
+          <div class="rule-choice">
+            <h3>${t(this.hass, "rules.once")}</h3>
+            <button type="button" class="btn btn-secondary" @click=${() => this._go("rules")}>
+              ${t(this.hass, "rules.title")} · ${t(this.hass, "rules.beta")}
+              ${this._data.rule_count ? html`<small>${t(this.hass, "rules.active", {count:this._data.rule_count})}</small>` : ""}
+            </button>
+          </div>` : ""}
         <p>${this._text(hint[this.method])}</p>
         ${this.method === "labels" ? html`
           <label class="option"><input type="checkbox" .checked=${this._parents}
@@ -364,6 +374,9 @@ class SberSelection extends LitElement {
   render() {
     if (this._error) return html`<div class="empty-state" role="alert">${this._error}<div>${this._refresh()}</div></div>`;
     if (!this._data) return html`<div class="empty-state" role="status">${t(this.hass, "wizard.loading_devices")}</div>`;
+    if (this._stage === "rules") return html`
+      <sber-label-rules .hass=${this.hass} @close-rules=${() => this._go("sources")}
+        @rules-busy=${e => this._busy(e.detail)}></sber-label-rules>`;
     if (this._stage === "sources") return this._sources();
     if (this._stage === "channels") return this._channels();
     return this._review();
@@ -375,6 +388,9 @@ class SberSelection extends LitElement {
       color: var(--primary-text-color, #212121); font-size: 14px; line-height: 1.4;
     }
     .body { padding-top: 16px; }
+    .rule-choice { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:12px; }
+    .rule-choice h3 { margin:0; }
+    .rule-choice small { display:block; font-size:12px; }
     h3 { font-weight: 500; font-size: 16px; margin: 0 0 10px; }
     p { margin: 0 0 10px; }
     .filter-input { box-sizing: border-box; height: 38px; margin-bottom: 6px; }

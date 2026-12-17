@@ -719,7 +719,10 @@ class TestDevicesGroupedModule:
             config_entry_id=owner.entry_id, identifiers={("multi_output", "master")}, model="Strip", manufacturer="Acme"
         )
         child = registry.async_get_or_create_child(
-            config_entry_id=owner.entry_id, identifiers={("multi_output", "port")}, parent_device_id=parent.id, name="Port"
+            config_entry_id=owner.entry_id,
+            identifiers={("multi_output", "port")},
+            parent_device_id=parent.id,
+            name="Port",
         )
         channel = er.async_get(hass).async_get_or_create(
             "light", "multi_output", "child", config_entry=owner, device_id=child.id, suggested_object_id="port"
@@ -1041,6 +1044,184 @@ class TestHeatingWizard:
             (valves[1], 21.5),
             (valves[1], 22.5),
         ]
+
+
+async def _apply_rules(admin: Any, labels: list[str], **choices: Any) -> dict:
+    rules = {"labels": labels, "parents": False, "excluded": [], "keep": [], **choices}
+    preview = await ok(admin, "preview_label_rules", rules=rules)
+    return await ok(admin, "save_label_rules", rules=rules, revision=preview["revision"])
+
+
+async def _settle_labels(hass: HomeAssistant) -> None:
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+    await hass.async_block_till_done()
+
+
+class TestLabelExport:
+    """Exercise the opt-in rule lifecycle through actual HA registries and the panel API."""
+
+    async def test_only_automatic_channels_follow_last_label(self, hass, admin, entry):
+        reg = er.async_get(hass)
+        first = lr.async_get(hass).async_create("Bridge").label_id
+        second = lr.async_get(hass).async_create("Family").label_id
+        reg.async_update_entity(LAMP, labels={first})
+        reg.async_update_entity(PUMP, labels={first, second})
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        snapshot = await ok(admin, "preview_label_rules")
+        assert snapshot["rules"]["labels"] == []
+        assert snapshot["labels"][second] == "Family"
+        bridge = entry.runtime_data.bridge
+        result = await _apply_rules(admin, [first, second])
+        assert result["added"] == [PUMP]
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+        devices = {d["entity_id"]: d for d in (await ok(admin, "devices"))["devices"]}
+        assert devices[PUMP]["export_labels"] == ["Bridge", "Family"]
+        assert devices[LAMP]["manual"] is True
+        reg.async_update_entity(PUMP, labels=set())
+        reg.async_update_entity(PUMP, labels={second})
+        reg.async_update_entity(LAMP, labels=set())
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+        assert entry.runtime_data.bridge is bridge
+        reg.async_update_entity(PUMP, labels=set())
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        reg.async_update_entity(PUMP, labels={second})
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+        await _apply_rules(admin, [], keep=[PUMP])
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+        reg.async_update_entity(PUMP, labels=set())
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+
+    async def test_room_scope_preview_and_exclusions(self, hass, admin, entry):
+        tag = lr.async_get(hass).async_create("Publish").label_id
+        room = ar.async_get(hass).async_create("Utility", labels={tag})
+        device = er.async_get(hass).async_get(PUMP).device_id
+        dr.async_get(hass).async_update_device(device, area_id=room.id)
+        assert not (await _apply_rules(admin, [tag]))["added"]
+        rules = {"labels": [tag], "parents": True, "excluded": [], "keep": []}
+        plan = await ok(admin, "preview_label_rules", rules=rules)
+        assert plan["added"] == [PUMP]
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        ar.async_get(hass).async_update(room.id, labels=set())
+        rejected = await call(admin, "save_label_rules", rules=rules, revision=plan["revision"])
+        assert rejected["error"]["code"] == "selection_changed"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        await _apply_rules(admin, [tag], parents=True)
+        ar.async_get(hass).async_update(room.id, labels={tag})
+        await _settle_labels(hass)
+        assert PUMP in entry.options[CONF_EXPOSED_ENTITIES]
+        await ok(admin, "remove_entities", entity_ids=[PUMP])
+        dr.async_get(hass).async_update_device(device, labels={tag})
+        await _settle_labels(hass)
+        assert PUMP not in entry.options[CONF_EXPOSED_ENTITIES]
+        assert (await ok(admin, "preview_label_rules"))["rules"]["excluded"] == [PUMP]
+        await _apply_rules(admin, [tag], parents=True, excluded=[])
+        assert PUMP in entry.options[CONF_EXPOSED_ENTITIES]
+        await ok(admin, "clear_all")
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == []
+        assert (await ok(admin, "preview_label_rules"))["rules"]["labels"] == []
+
+    async def test_links_and_skipped_entities(self, hass, admin, entry):
+        reg = er.async_get(hass)
+        tag = lr.async_get(hass).async_create("Living room").label_id
+        device = reg.async_get(LAMP).device_id
+        humidity = reg.async_get_or_create(
+            "sensor", "test_devices", "humidity", device_id=device, original_device_class="humidity"
+        )
+        service = reg.async_get_or_create(
+            "switch", "test_devices", "service", device_id=device, entity_category=EntityCategory.CONFIG
+        )
+        unknown = reg.async_get_or_create("update", "test_devices", "update", device_id=device)
+        dr.async_get(hass).async_update_device(device, labels={tag})
+        result = await _apply_rules(admin, [tag], parents=True)
+        assert result["added"] == [LAMP_TEMP]
+        rows = {r["entity_id"]: r for r in result["rows"]}
+        assert rows[humidity.entity_id]["reason"] == "linked"
+        assert rows[service.entity_id]["reason"] == "config"
+        assert rows[unknown.entity_id]["reason"] == "unsupported"
+        assert entry.options[CONF_ENTITY_LINKS][LAMP_TEMP]["humidity"] == humidity.entity_id
+        await _apply_rules(admin, [tag], parents=True, excluded=[LAMP_TEMP, humidity.entity_id])
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert LAMP_TEMP not in entry.options[CONF_ENTITY_LINKS]
+
+    async def test_reconcile_on_reload_and_cancel_when_unloaded(self, hass, admin, entry):
+        tag = lr.async_get(hass).async_create("Sync").label_id
+        await _apply_rules(admin, [tag])
+        registry = er.async_get(hass)
+        registry.async_update_entity(PUMP, labels={tag})
+        await hass.async_block_till_done()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+        lr.async_get(hass).async_delete(tag)
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert (await ok(admin, "preview_label_rules"))["rules"]["labels"] == []
+
+    async def test_publish_only_final_set_and_follow_rename(self, hass, admin, entry, transport):
+        reg = er.async_get(hass)
+        tag = lr.async_get(hass).async_create("Bridge").label_id
+        await _apply_rules(admin, [tag])
+        assert not transport.published
+        reg.async_update_entity(PUMP, labels={tag})
+        reg.async_update_entity(PUMP, labels=set())
+        reg.async_update_entity(PUMP, labels={tag})
+        await _settle_labels(hass)
+        _fire_entity_changes_publish(hass)
+        await hass.async_block_till_done()
+        configs = [json.loads(data) for topic, data in transport.published if topic == CONFIG_TOPIC]
+        assert len(configs) == 1
+        assert {item["id"] for item in configs[0]["devices"]} == {"root", LAMP, PUMP}
+        reg.async_update_entity(PUMP, new_entity_id="switch.water_pump")
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, "switch.water_pump"]
+        assert PUMP not in entry.runtime_data.bridge.cloud_known_entities
+
+    async def test_exclude_replacement_and_recheck_after_import(self, hass, admin, entry):
+        reg = er.async_get(hass)
+        tag = lr.async_get(hass).async_create("Bridge").label_id
+        reg.async_update_entity(PUMP, labels={tag})
+        await _apply_rules(admin, [tag])
+        reg.async_remove(PUMP)
+        hass.states.async_remove(PUMP)
+        replacement = reg.async_get_or_create("switch", "test_devices", "other-pump", suggested_object_id="pump")
+        assert replacement.entity_id == PUMP
+        reg.async_update_entity(PUMP, labels={tag})
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert (await ok(admin, "preview_label_rules"))["rules"]["excluded"] == [PUMP]
+        await ok(admin, "import", config={"exposed_entities": [PUMP]})
+        assert (await ok(admin, "preview_label_rules"))["rules"]["labels"] == []
+        reg.async_update_entity(PUMP, labels=set())
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [PUMP]
+
+    async def test_existing_links_are_reserved_and_no_stale_write_after_manual_edit(self, hass, admin, entry):
+        reg = er.async_get(hass)
+        tag = lr.async_get(hass).async_create("Manual").label_id
+        reg.async_update_entity(LAMP_TEMP, labels={tag})
+        reg.async_update_entity(PUMP, labels={tag})
+        rules = {"labels": [tag], "parents": False, "excluded": [], "keep": []}
+        plan = await ok(admin, "preview_label_rules", rules=rules)
+        await ok(admin, "set_entity_links", entity_id=LAMP, links={"temperature": LAMP_TEMP})
+        response = await call(admin, "save_label_rules", rules=rules, revision=plan["revision"])
+        assert response["error"]["code"] == "selection_changed"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        result = await _apply_rules(admin, [tag])
+        assert result["added"] == [PUMP]
+        assert entry.options[CONF_ENTITY_LINKS][LAMP] == {"temperature": LAMP_TEMP}
+        await _apply_rules(admin, [])
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert entry.options[CONF_ENTITY_LINKS][LAMP] == {"temperature": LAMP_TEMP}
 
 
 class TestPanelSelection:
@@ -1956,6 +2137,7 @@ VALID_PAYLOADS: dict[str, dict[str, Any]] = {
     "suggest_links": {"entity_id": LAMP},
     "add_entities": {"entity_ids": [PUMP]},
     "add_selection": {"selection": {PUMP: "0" * 64}},
+    "save_label_rules": {"rules": {"labels": [], "parents": False, "excluded": [], "keep": []}, "revision": "0" * 64},
     "remove_entities": {"entity_ids": [LAMP]},
     "set_override": {"entity_id": LAMP, "category": "led_strip"},
     "update_gate_options": {"entity_id": LAMP, "invert_contact": True},

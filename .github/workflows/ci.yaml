@@ -147,3 +147,16 @@ jobs:
         # Include every device module on both HA releases.
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: mypy custom_components/sber_mqtt_bridge/
+
+  required-tests:
+    # Preserve the protected branch's required status name across matrix changes.
+    name: Test (Python 3.14)
+    needs: [test, wizard]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both HA versions and the browser suite
+        env:
+          HA_RESULT: ${{ needs.test.result }}
+          BROWSER_RESULT: ${{ needs.wizard.result }}
+        run: test "$HA_RESULT" = success && test "$BROWSER_RESULT" = success

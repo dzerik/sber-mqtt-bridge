@@ -520,3 +520,75 @@ def test_two_outlets_keep_their_own_meters_and_share_a_reading_only_once(selecti
         "switch.l1": {"sensor.l1_power": "1" * 64, "sensor.voltage": "0" * 64},
         "switch.l2": {"sensor.l2_power": "2" * 64},
     }
+
+
+@pytest.fixture
+def label_rules(selection):
+    selection.evaluate(
+        """() => {
+          const wizard = document.querySelector("sber-wizard");
+          const original = wizard.hass.callWS;
+          window.ruleSaves = [];
+          wizard.hass.callWS = async m => {
+            if (m.type.endsWith("/save_label_rules")) {
+              window.ruleSaves.push(m);
+              if (window.stale) throw {code:"selection_changed"};
+              return {added:["light.desk"],removed:[]};
+            }
+            if (!m.type.endsWith("/preview_label_rules")) return original(m);
+            const rules = m.rules || {labels:[], parents:false, excluded:[], keep:[]};
+            const active = rules.labels.includes("home");
+            const excluded = rules.excluded.includes("light.wall");
+            const row = {labels:["home"],reason:"automatic",links:{}};
+            return {base:"1",revision:"a".repeat(64),rules,labels:{home:"В Салют",unused:"Без устройств"},
+              added:active?(excluded?["light.desk"]:["light.desk","light.wall"]):[], removed:[],
+              total:active?(excluded?44:45):43,rows:active?[
+                {...row,entity_id:"light.desk",name:"Стол",links:{battery:"sensor.battery"}},
+                {...row,entity_id:"light.wall",name:"Фартук",reason:excluded?"excluded":"automatic"},
+                {...row,entity_id:"switch.status",name:"Индикатор",reason:"config"},
+                {...row,entity_id:"switch.main",name:"Насос",reason:"manual"}
+              ]:[]};
+          };
+        }"""
+    )
+    selection.get_by_role("radio", name="Метки", exact=True).check()
+    selection.get_by_role("button", name="Автоэкспорт", exact=False).click()
+    return selection
+
+
+@pytest.mark.parametrize("width", [320, 1040])
+def test_rule_preview_and_confirmation(label_rules, width):
+    page = label_rules
+    page.set_viewport_size({"width": width, "height": 700})
+    expect(page.get_by_text("Без устройств", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Проверить", exact=True)).to_be_disabled()
+    page.get_by_role("checkbox", name="В Салют").check()
+    page.get_by_role("checkbox", name="Учитывать метки устройств и помещений").check()
+    page.get_by_role("checkbox", name="Исключить light.wall").check()
+    expect(page.get_by_text("sensor.battery", exact=False)).to_be_visible()
+    assert page.evaluate("window.ruleSaves") == []
+    page.get_by_role("button", name="Проверить", exact=True).click()
+    expect(page.get_by_text("Добавится 1", exact=False)).to_be_visible()
+    assert page.locator("sber-label-rules .body").evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.get_by_role("button", name="Сохранить правила").click()
+    assert page.evaluate("window.ruleSaves") == [
+        {
+            "type": "sber_mqtt_bridge/save_label_rules",
+            "revision": "a" * 64,
+            "rules": {"labels": ["home"], "parents": True, "excluded": ["light.wall"], "keep": []},
+        }
+    ]
+    assert page.evaluate("window.completed") == ["light.desk"]
+
+
+def test_rule_rejects_stale_preview_and_keeps_one_time_addition(label_rules):
+    page = label_rules
+    page.get_by_role("checkbox", name="В Салют").check()
+    page.get_by_role("button", name="Проверить", exact=True).click()
+    page.evaluate("window.stale=true")
+    page.get_by_role("button", name="Сохранить правила").click()
+    expect(page.get_by_role("alert")).to_be_visible()
+    page.get_by_role("button", name="Обновить список").click()
+    page.get_by_role("button", name="Назад").click()
+    expect(page.get_by_role("button", name="Далее")).to_be_visible()
+    assert page.evaluate("window.added") == []

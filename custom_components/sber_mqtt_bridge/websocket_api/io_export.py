@@ -16,6 +16,7 @@ from ..const import (
     CONF_ENTITY_OPTIONS,
     CONF_ENTITY_TYPE_OVERRIDES,
     CONF_EXPOSED_ENTITIES,
+    CONF_LABEL_RULES,
 )
 from ._common import (  # noqa: F401 — get_bridge/get_config_entry re-exported for test patching
     ENTITY_OPTIONS_SCHEMA,
@@ -131,6 +132,8 @@ async def ws_import(
 
     if "exposed_entities" in config:
         new_options[CONF_EXPOSED_ENTITIES] = config["exposed_entities"]
+        # Portable snapshots contain manual choices, never another HA installation’s live rules.
+        new_options.pop(CONF_LABEL_RULES, None)
     if "type_overrides" in config:
         new_options[CONF_ENTITY_TYPE_OVERRIDES] = config["type_overrides"]
     if "redefinitions" in config:
