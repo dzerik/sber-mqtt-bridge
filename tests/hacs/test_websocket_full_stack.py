@@ -1103,6 +1103,126 @@ class TestPanelSelection:
         assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
         assert entry.options[CONF_ENTITY_LINKS] == {LAMP: {"temperature": LAMP_TEMP}}
 
+    async def test_native_link_suggestions_include_secondary_battery_and_independent_meter_channels(
+        self, hass: HomeAssistant, admin: Any
+    ) -> None:
+        registry = er.async_get(hass)
+        probe_device = registry.async_get(LAMP_TEMP).device_id
+        pump_device = registry.async_get(PUMP).device_id
+        for name, kind, device_id in (
+            ("humidity", "humidity", probe_device),
+            ("battery", "battery", probe_device),
+            ("external_power", "power", probe_device),
+            ("pump_power", "power", pump_device),
+            ("pump_second_power", "power", pump_device),
+        ):
+            registry.async_get_or_create(
+                "sensor",
+                "test_devices",
+                name,
+                suggested_object_id=name,
+                device_id=device_id,
+                original_device_class=kind,
+                entity_category=EntityCategory.DIAGNOSTIC if kind == "battery" else None,
+            )
+        registry.async_get_or_create(
+            "switch", "test_devices", "pump_second", suggested_object_id="pump_second", device_id=pump_device
+        )
+        result = await ok(admin, "list_selection")
+        rows = {r["entity_id"]: r for r in result["channels"]}
+        assert rows[LAMP_TEMP]["link_slots"]["humidity"]["suggested"] == "sensor.humidity"
+        assert rows[LAMP_TEMP]["link_slots"]["battery"]["suggested"] == "sensor.battery"
+        assert result["companions"]["sensor.battery"]["role"] == "battery"
+        assert rows["switch.pump_second"]["link_slots"]["power"]["suggested"] == "sensor.pump_second_power"
+        power = rows[PUMP]["link_slots"]["power"]
+        assert set(power["native"]) == {"sensor.pump_power", "sensor.pump_second_power"}
+        assert not power["external"]
+        assert power["suggested"] is None
+        assert LAMP not in result["companions"]
+
+    async def test_bulk_links_round_trip_with_other_devices_and_preserve_existing_links(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        registry = er.async_get(hass)
+        pump = registry.async_get(PUMP).device_id
+        for name, kind in (("bath_humidity", "humidity"), ("watts", "power")):
+            registry.async_get_or_create(
+                "sensor", "test_devices", name, suggested_object_id=name, device_id=pump, original_device_class=kind
+            )
+        await ok(admin, "set_entity_links", entity_id=LAMP, links={"battery": "sensor.existing"})
+        await hass.async_block_till_done()
+        bridge = entry.runtime_data.bridge
+        result = await ok(admin, "list_selection")
+        rows = {r["entity_id"]: r for r in result["channels"]}
+        slot = rows[LAMP_TEMP]["link_slots"]["humidity"]
+        assert slot["external"] and not slot["suggested"]
+        selection = {eid: rows[eid]["revision"] for eid in [LAMP_TEMP, PUMP]}
+        links = {
+            owner: {sensor: result["companions"][sensor]["revision"]}
+            for owner, sensor in ((LAMP_TEMP, "sensor.bath_humidity"), (PUMP, "sensor.watts"))
+        }
+        added = await ok(admin, "add_selection", selection=selection, links=links)
+        assert added["added"] == [LAMP_TEMP, PUMP]
+        await hass.async_block_till_done()
+        assert entry.runtime_data.bridge is bridge
+        assert (
+            bridge.entity_links
+            == entry.options[CONF_ENTITY_LINKS]
+            == {
+                LAMP: {"battery": "sensor.existing"},
+                LAMP_TEMP: {"humidity": "sensor.bath_humidity"},
+                PUMP: {"power": "sensor.watts"},
+            }
+        )
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, LAMP_TEMP, PUMP]
+        second = await ok(admin, "add_selection", selection=selection, links=links)
+        assert second["added"] == []
+        remaining = await ok(admin, "list_selection")
+        assert "sensor.bath_humidity" not in {row["entity_id"] for row in remaining["channels"]}
+        assert "sensor.watts" not in remaining["companions"]
+
+    @pytest.mark.parametrize(
+        "conflict", ["occupied", "standalone", "disabled", "foreign_power", "same_role", "duplicate", "changed"]
+    )
+    async def test_invalid_bulk_links_do_not_partially_add_channels(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry, conflict: str
+    ) -> None:
+        registry = er.async_get(hass)
+        device_id = registry.async_get(LAMP_TEMP).device_id
+        for name, kind in (("h1", "humidity"), ("h2", "humidity"), ("power", "power"), ("t2", "temperature")):
+            registry.async_get_or_create(
+                "sensor",
+                "test_devices",
+                name,
+                suggested_object_id=name,
+                device_id=device_id,
+                original_device_class=kind,
+            )
+        data = await ok(admin, "list_selection")
+        primaries = {r["entity_id"]: r["revision"] for r in data["channels"]}
+        selection = {eid: primaries[eid] for eid in [PUMP, LAMP_TEMP]}
+        sensor = "sensor.h1"
+        links = {LAMP_TEMP: {sensor: data["companions"][sensor]["revision"]}}
+        if conflict == "occupied":
+            await ok(admin, "set_entity_links", entity_id=LAMP, links={"humidity": sensor})
+        elif conflict == "standalone":
+            selection[sensor] = primaries[sensor]
+        elif conflict == "disabled":
+            registry.async_update_entity(sensor, disabled_by=er.RegistryEntryDisabler.USER)
+        elif conflict == "foreign_power":
+            links[PUMP] = {"sensor.power": data["companions"]["sensor.power"]["revision"]}
+        elif conflict == "same_role":
+            links[LAMP_TEMP]["sensor.h2"] = data["companions"]["sensor.h2"]["revision"]
+        elif conflict == "duplicate":
+            selection["sensor.t2"] = primaries["sensor.t2"]
+            links["sensor.t2"] = links[LAMP_TEMP]
+        else:
+            links[LAMP_TEMP][sensor] = "0" * 64
+        before = dict(entry.options)
+        result = await call(admin, "add_selection", selection=selection, links=links)
+        assert result["error"]["code"] == "selection_changed"
+        assert dict(entry.options) == before
+
     async def test_linked_reading_cannot_be_promoted_by_a_second_wizard(
         self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
     ) -> None:

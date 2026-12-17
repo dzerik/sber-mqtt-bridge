@@ -90,13 +90,16 @@ async def ws_add_entities(
     connection.send_result(msg["id"], add_entities(hass, entry, msg["entity_ids"]))
 
 
-def add_entities(hass: HomeAssistant, entry: Any, entity_ids: Iterable[str]) -> dict[str, Any]:
+def add_entities(
+    hass: HomeAssistant, entry: Any, entity_ids: Iterable[str], *, links: dict[str, dict[str, str]] | None = None
+) -> dict[str, Any]:
     """Merge additions into the current options and refresh the running bridge once.
 
     Args:
         hass: Home Assistant instance.
         entry: Live config entry with any concurrent edits.
         entity_ids: Requested channels in display order.
+        links: Confirmed role mappings for new primaries, if reviewed in the wizard.
 
     Returns:
         Newly added IDs and the size of the saved export.
@@ -114,6 +117,14 @@ def add_entities(hass: HomeAssistant, entry: Any, entity_ids: Iterable[str]) -> 
     if added:
         new_options = dict(entry.options)
         new_options[CONF_EXPOSED_ENTITIES] = current
+        if links is not None:
+            saved = dict(entry.options.get(CONF_ENTITY_LINKS, {}))
+            for eid in added:
+                if roles := links.get(eid):
+                    saved[eid] = roles
+                else:
+                    saved.pop(eid, None)
+            new_options[CONF_ENTITY_LINKS] = saved
         hass.config_entries.async_update_entry(entry, options=new_options)
         apply_entity_changes(get_bridge(hass), "entities added in the panel")
 

@@ -368,6 +368,14 @@ export const EN_FALLBACK = {
   "selection.domain_vacuum": "Vacuum cleaners",
   "selection.domain_water_heater": "Water heaters",
   "selection.domain_lock": "Locks",
+  "selection.linked": "Linked sensors ({count})",
+  "selection.included": "Included in {name}. Check to export separately.",
+  "selection.unlinked": "Do not link",
+  "selection.taken": "already selected",
+  "selection.needs_link": "Choose a required sensor",
+  "selection.review_links": "Linked sensors ({count}) will be included in the selected devices.",
+  "selection.link_hint": "Change a sensor or select “Do not link”. Readings from other devices are opt-in.",
+  "selection.link_missing": "No compatible reading",
 
   // --- wizard ---
   "wizard.title": "Add Device",

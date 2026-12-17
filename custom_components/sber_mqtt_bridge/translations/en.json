@@ -412,7 +412,15 @@
       "domain_media_player": "Media players",
       "domain_vacuum": "Vacuum cleaners",
       "domain_water_heater": "Water heaters",
-      "domain_lock": "Locks"
+      "domain_lock": "Locks",
+      "linked": "Linked sensors ({count})",
+      "included": "Included in {name}. Check to export separately.",
+      "unlinked": "Do not link",
+      "taken": "already selected",
+      "needs_link": "Choose a required sensor",
+      "review_links": "Linked sensors ({count}) will be included in the selected devices.",
+      "link_hint": "Change a sensor or select “Do not link”. Readings from other devices are opt-in.",
+      "link_missing": "No compatible reading"
     },
     "wizard": {
       "title": "Add Device",

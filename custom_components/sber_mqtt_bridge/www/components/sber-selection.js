@@ -7,11 +7,14 @@ const { LitElement, html, css } = await import(`../lit-base.js${_q}`);
 const { t } = await import(`../localize.js${_q}`);
 const { buttonStyles, filterInputStyles, dialogStyles } = await import(`../shared-styles.js${_q}`);
 
+const { linkRoleLabel } = await import(`../link-roles.js${_q}`);
+const { SelectionPlan } = await import(`../selection-plan.js${_q}`);
+
 class SberSelection extends LitElement {
   static properties = {
     hass: { attribute: false }, categories: { attribute: false }, method: { type: String },
     _data: { state: true }, _stage: { state: true }, _scope: { state: true },
-    _parents: { state: true }, _manual: { state: true }, _selected: { state: true },
+    _parents: { state: true }, _manual: { state: true }, _expanded: { state: true },
     _query: { state: true }, _error: { state: true }, _saving: { state: true },
   };
 
@@ -32,7 +35,8 @@ class SberSelection extends LitElement {
     this._parents = true;
     this._manual = false;
     this._scope = new Set();
-    this._selected = new Set();
+    this._plan = new SelectionPlan(this._data || {});
+    this._expanded = new Set();
     this._query = "";
     this._error = "";
   }
@@ -43,6 +47,7 @@ class SberSelection extends LitElement {
     try {
       const result = await this.hass.callWS({ type: "sber_mqtt_bridge/list_selection" });
       this._data = result;
+      this._plan = new SelectionPlan(result);
     } catch (err) {
       this._error = this._text("error", { reason: err.message || err });
     }
@@ -98,10 +103,12 @@ class SberSelection extends LitElement {
 
   _openChannels() {
     const matches = this._matches();
-    this._selected = new Set(matches.filter((r) => this._recommended(r)).map((r) => r.entity_id));
+    this._plan = new SelectionPlan(this._data);
+    this._plan.recommend(matches.filter((r) => this._recommended(r)));
+    this._expanded = new Set();
     // A label can exist only on hidden relays behind switch_as_x. Explain each
     // match immediately, but never select those channels on the user's behalf.
-    this._manual = matches.length > 0 && this._selected.size === 0;
+    this._manual = matches.length > 0 && this._plan.primaries.size === 0;
     this._go("channels");
   }
 
@@ -125,6 +132,7 @@ class SberSelection extends LitElement {
       response = await this.hass.callWS({
         type: "sber_mqtt_bridge/add_selection",
         selection: Object.fromEntries(rows.map((r) => [r.entity_id, r.revision])),
+        ...(this._data.companions ? { links: this._plan.serialize() } : {}),
       });
     } catch (err) {
       this._error = err.code === "selection_changed"
@@ -207,12 +215,88 @@ class SberSelection extends LitElement {
         ${this._origins(row)}
         ${reason ? html`<small class="reason">${reason}</small>` : ""}
       </span>`;
-    if (review) return html`<div class="row">${info}</div>`;
-    return html`<label class="row">
-      <input type="checkbox" .checked=${this._selected.has(id)}
-        @change=${(e) => { this._selected = this._toggle(this._selected, id, e.target.checked); }} />
-      ${info}
-    </label>`;
+    const owner = this._plan.owners.get(id);
+    const checked = this._plan.primaries.has(id);
+    return html`<div class="channel">
+      ${review ? html`<div class="row">${info}</div>` : html`
+        <label class="row">
+          <input type="checkbox" .checked=${checked}
+            @change=${(e) => {
+              this._plan.toggle(row, e.target.checked);
+              this.requestUpdate();
+            }} />
+          ${info}
+        </label>
+        ${owner ? html`<div class="attached">${this._text("included", { name: owner.name })}</div>` : ""}
+      `}
+      ${checked ? this._links(row, review) : ""}
+    </div>`;
+  }
+
+  _links(row, review) {
+    const slots = Object.entries(row.link_slots || {});
+    if (!slots.length) return "";
+    const id = row.entity_id;
+    const assignments = this._plan.primaries.get(id);
+    if (review) {
+      return html`<div class="review-links">${[...assignments].map(([role, sensor]) => {
+        const reading = this._plan.companions[sensor];
+        return html`<div class="reading">
+          <span>${linkRoleLabel(this.hass, role).text}</span>
+          <div>${[reading.name, reading.device, reading.area].filter(Boolean).join(" · ")}
+            <small>${sensor}</small>
+          </div>
+        </div>`;
+      })}</div>`;
+    }
+    const expanded = this._expanded.has(id);
+    const incomplete = this._plan.incomplete(row);
+    const summary = [...assignments.keys()].map((role) => linkRoleLabel(this.hass, role).text).join(", ");
+    return html`<div class="connections">
+      <button class="link disclosure" aria-expanded=${String(expanded)}
+        @click=${() => { this._expanded = this._toggle(this._expanded, id, !expanded); }}>
+        ${this._text("linked", { count: assignments.size })}
+      </button>
+      ${incomplete ? html`<span class="reason">${this._text("needs_link")}</span>`
+        : !expanded ? html`<span class="links-summary">${summary}</span>` : ""}
+      ${expanded ? html`<div class="link-editor">
+        <p>${this._text("link_hint")}</p>
+        ${[false, true].map((external) => {
+          const group = slots.filter(([, slot]) => slot.external === external);
+          if (!group.length) return "";
+          return html`<div class="group-title">${t(this.hass, external ? "wizard.other_sensors" : "wizard.native_sensors")}</div>
+            ${group.map(([role, slot]) => this._linkPicker(row, role, slot, assignments.get(role)))}
+          `;
+        })}
+      </div>` : ""}
+    </div>`;
+  }
+
+  _linkPicker(row, role, slot, selected) {
+    const title = linkRoleLabel(this.hass, role).text;
+    const ids = this._plan.choices(row, role);
+    const current = this._plan.companions[selected];
+    return html`<div class="reading">
+      <span>${title}${slot.required ? " *" : ""}</span>
+      <div>
+        <select aria-label=${title} ?required=${slot.required} .disabled=${!ids.length}
+          @change=${(e) => {
+            this._plan.link(row, role, e.target.value);
+            this.requestUpdate();
+          }}>
+          <option value="" .selected=${!selected}>${this._text(!ids.length ? "link_missing"
+            : slot.required ? "needs_link" : "unlinked")}</option>
+          ${ids.map((sensor) => {
+            const item = this._plan.companions[sensor];
+            const busy = this._plan.busy(sensor, row);
+            const label = [item.name, slot.external && item.device, slot.external && item.area,
+              item.name !== sensor && sensor, busy && this._text("taken")].filter(Boolean).join(" · ");
+            return html`<option value=${sensor} ?disabled=${busy} .selected=${sensor === selected}>${label}</option>`;
+          })}
+        </select>
+        ${current ? html`<small>${selected}</small>` : ""}
+      </div>
+    </div>`;
   }
 
   _channels() {
@@ -220,8 +304,9 @@ class SberSelection extends LitElement {
     const extra = matches.filter((r) => !this._recommended(r)).length;
     const visible = matches.filter((r) => (this._manual || this._recommended(r))
       && this._contains([r.name, r.entity_id, r.device, r.area, r.category].join(" ")));
-    const primaryIds = visible.filter((r) => this._recommended(r)).map((r) => r.entity_id);
-    const count = this._selected.size;
+    const recommended = visible.filter((r) => this._recommended(r));
+    const count = this._plan.primaries.size;
+    const incomplete = matches.some((row) => this._plan.incomplete(row));
     const empty = !matches.length ? "empty"
       : extra === matches.length && !this._manual ? "hidden_only" : "no_match";
     return html`
@@ -229,19 +314,21 @@ class SberSelection extends LitElement {
         <h3>${this._text("pick")}</h3>
         ${this._search(this._text("filter_rows"))}
         <div class="tools">
-          <button class="link" ?disabled=${!primaryIds.length}
-            @click=${() => { this._selected = new Set([...this._selected, ...primaryIds]); }}>
+          <button class="link" ?disabled=${!recommended.length}
+            @click=${() => { this._plan.recommend(recommended); this.requestUpdate(); }}>
             ${this._text("recommended")}
           </button>
-          <button class="link" ?disabled=${!count} @click=${() => { this._selected = new Set(); }}>${this._text("clear")}</button>
+          <button class="link" ?disabled=${!count} @click=${() => {
+            this._plan = new SelectionPlan(this._data);
+            this._expanded = new Set();
+          }}>${this._text("clear")}</button>
           ${this.method === "all" ? this._refresh() : ""}
         </div>
         ${extra ? html`<label class="option"><input type="checkbox" .checked=${this._manual}
           @change=${(e) => {
             this._manual = e.target.checked;
             if (!this._manual) {
-              this._selected = new Set(matches.filter((r) => this._recommended(r)
-                && this._selected.has(r.entity_id)).map((r) => r.entity_id));
+              for (const row of matches) if (!this._recommended(row)) this._plan.toggle(row, false);
             }
           }} />${this._text("show_manual", { count: extra })}</label>` : ""}
         ${visible.map((r) => this._channel(r, false))}
@@ -250,18 +337,19 @@ class SberSelection extends LitElement {
       <div class="dialog-footer">
         ${this.method !== "all" ? html`<button class="btn btn-secondary"
           @click=${() => this._go("sources")}>${t(this.hass, "wizard.back")}</button>` : html`<span></span>`}
-        <button class="btn btn-primary" ?disabled=${!count}
+        <button class="btn btn-primary" ?disabled=${!count || incomplete}
           @click=${() => this._go("review")}>${this._text("check", { count })}</button>
       </div>`;
   }
 
   _review() {
-    const chosen = this._matches().filter((r) => this._selected.has(r.entity_id));
+    const chosen = this._matches().filter((r) => this._plan.primaries.has(r.entity_id));
     return html`
       <div class="body" tabindex="-1">
         <h3>${this._text("confirm")}</h3>
         <p>${this._text("kept", { count: this._data.kept })}</p>
         ${this.method === "labels" ? html`<p>${this._text("once")}</p>` : ""}
+        ${this._plan.owners.size ? html`<p>${this._text("review_links", { count: this._plan.owners.size })}</p>` : ""}
         ${chosen.map((r) => this._channel(r, true))}
       </div>
       <div class="dialog-footer">
@@ -293,6 +381,37 @@ class SberSelection extends LitElement {
     .row, .option { display: flex; align-items: center; gap: 12px; cursor: pointer; }
     .option { padding: 6px 0 12px; font-size: 13px; }
     .row { padding: 11px 6px; border-bottom: 1px solid var(--divider-color, #ddd); }
+    .channel { border-bottom: 1px solid var(--divider-color, #ddd); }
+    .channel .row { border-bottom: none; }
+    .channel:last-child { border-bottom: none; }
+    .attached, .connections { margin: -4px 6px 10px 35px; font-size: 13px; overflow-wrap: anywhere; }
+    .attached { color: var(--secondary-text-color); margin-top: 0; }
+    .disclosure { margin-right: 10px; }
+    .disclosure::before {
+      content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 2px;
+      border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+      transform: rotate(-45deg);
+    }
+    .disclosure[aria-expanded=true]::before { transform: rotate(45deg); }
+    .links-summary { color: var(--secondary-text-color); }
+    .link-editor, .review-links:not(:empty) {
+      padding: 10px 12px; background: var(--secondary-background-color, #f3f5f6);
+      border-radius: 8px; font-size: 13px;
+    }
+    .review-links:not(:empty) { margin: 0 6px 12px; }
+    .link-editor p { color: var(--secondary-text-color); margin-bottom: 8px; }
+    .group-title { font-weight: 600; margin: 12px 0 5px; }
+    .reading {
+      display: grid; grid-template-columns: minmax(110px, 24%) minmax(0, 1fr);
+      gap: 8px; padding: 5px 0; overflow-wrap: anywhere;
+    }
+    .reading > span { align-self: center; }
+    .reading > div { min-width: 0; }
+    .reading select {
+      width: 100%; padding: 8px; color: var(--primary-text-color);
+      background: var(--card-background-color, #fff); border: 1px solid var(--divider-color, #ddd);
+      border-radius: 6px; text-overflow: ellipsis; font: inherit;
+    }
     div.row { cursor: auto; }
     .row:last-child { border-bottom: none; }
     label.row:hover { background: var(--secondary-background-color, #f3f5f6); }
@@ -324,6 +443,10 @@ class SberSelection extends LitElement {
       .body, .dialog-footer { padding: 10px 12px; }
       .dialog-footer .count { order: -1; flex-basis: 100%; }
       .tools { column-gap: 12px; }
+      .connections, .attached { margin-left: 29px; }
+      .link-editor { margin-left: -29px; margin-right: -6px; }
+      .reading { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+      .reading select { min-height: 38px; }
       .row { padding: 10px 2px; gap: 10px; }
       .filter-input { font-size: 16px; }
     }

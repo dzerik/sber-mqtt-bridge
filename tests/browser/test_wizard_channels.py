@@ -392,3 +392,131 @@ def test_label_on_only_hidden_or_already_represented_relays_shows_reasons_withou
     expect(page.get_by_text("Фартук", exact=True)).to_be_visible()
     expect(page.get_by_text("Стол", exact=True)).not_to_be_visible()
     assert page.evaluate("window.added") == []
+
+
+@pytest.fixture
+def linked_selection(selection):
+    """The same humidistat is eligible both as a primary and as a thermometer reading."""
+    selection.evaluate(
+        """() => {
+          const hass = document.querySelector("sber-wizard").hass;
+          const original = hass.callWS;
+          const device = { area:"Ванная", area_id:"bath", device:"Климат", device_id:"bath-sensor",
+             entity_labels:["home"], device_labels:[], area_labels:[], category:"sensor_temp" };
+          const native = id => ({native:[id], external:false, suggested:id, required:false});
+          const channels = [
+            {...device, name:"Влажность воздуха", entity_id:"sensor.humidity", revision:"a".repeat(64),
+              link_slots:{temperature:native("sensor.temp"), battery:native("sensor.battery")}},
+            {...device, name:"Термометр", entity_id:"sensor.temp", revision:"b".repeat(64),
+              link_slots:{humidity:native("sensor.humidity"), battery:native("sensor.battery"),
+                signal_strength:{native:[],external:true,suggested:null,required:false}}},
+          ];
+          const companions = {
+            "sensor.temp":{...device,name:"Термометр",role:"temperature",revision:"1".repeat(64)},
+            "sensor.humidity":{...device,name:"Влажность воздуха",role:"humidity",revision:"2".repeat(64)},
+            "sensor.battery":{...device,name:"Заряд",role:"battery",revision:"3".repeat(64)},
+            "sensor.signal":{device_id:"other",name:"Сигнал шлюза",device:"Шлюз",area:"Холл",
+              role:"signal_strength",revision:"4".repeat(64)},
+          };
+          hass.callWS = async msg => {
+            if (msg.type.endsWith("/list_selection")) return {kept:43, labels:{home:"В Салют"}, channels,companions};
+            return original(msg);
+          };
+        }"""
+    )
+    return selection
+
+
+@pytest.mark.parametrize(
+    ("tab", "scope"),
+    [
+        ("Метки", "В Салют"),
+        ("Комнаты", "Ванная"),
+        ("Тип HA", "Датчики (sensor)"),
+        ("Все", ""),
+    ],
+)
+def test_review_and_change_companions_in_every_bulk_mode(linked_selection, tab, scope):
+    page = linked_selection
+    page.set_viewport_size({"width": 320, "height": 720})
+    page.get_by_role("radio", name=tab, exact=True).check()
+    if scope:
+        page.get_by_role("checkbox", name=scope).check()
+        page.get_by_role("button", name="Далее").click()
+    else:
+        page.get_by_role("button", name="Выбрать основные").click()
+    expect(page.get_by_role("checkbox", name="Термометр")).to_be_checked()
+    expect(page.get_by_role("checkbox", name="Влажность воздуха")).not_to_be_checked()
+    page.get_by_role("button", name="Связанные датчики (2)").click()
+    expect(page.get_by_role("combobox", name="Влажность")).to_have_value("sensor.humidity")
+    expect(page.get_by_role("combobox", name="Батарея")).to_have_value("sensor.battery")
+    expect(page.get_by_role("combobox", name="Уровень сигнала")).to_have_value("")
+    page.get_by_role("combobox", name="Батарея").select_option("")
+    page.get_by_role("combobox", name="Уровень сигнала").select_option("sensor.signal")
+    assert page.locator("sber-selection .body").evaluate("(e) => e.scrollWidth <= e.clientWidth")
+    page.get_by_role("button", name="Проверить (1)").click()
+    expect(page.get_by_text("sensor.humidity", exact=True)).to_be_visible()
+    expect(page.get_by_text("sensor.signal", exact=True)).to_be_visible()
+    expect(page.get_by_text("sensor.battery", exact=True)).not_to_be_visible()
+    page.get_by_role("button", name="Назад").click()
+    expect(page.get_by_role("combobox", name="Батарея")).to_have_value("")
+    page.get_by_role("button", name="Проверить (1)").click()
+    page.get_by_role("button", name="Добавить (1)").click()
+    expect(page.get_by_role("dialog")).not_to_be_visible()
+    assert page.evaluate("window.added") == [
+        {
+            "type": "sber_mqtt_bridge/add_selection",
+            "selection": {"sensor.temp": "b" * 64},
+            "links": {"sensor.temp": {"sensor.humidity": "2" * 64, "sensor.signal": "4" * 64}},
+        }
+    ]
+
+
+def test_promoting_a_companion_to_primary_releases_its_link(linked_selection):
+    page = linked_selection
+    page.get_by_role("radio", name="Комнаты").check()
+    page.get_by_role("checkbox", name="Ванная").check()
+    page.get_by_role("button", name="Далее").click()
+    page.get_by_role("checkbox", name="Влажность воздуха").check()
+    page.get_by_role("button", name="Проверить (2)").click()
+    page.get_by_role("button", name="Добавить (2)").click()
+    expect(page.get_by_role("dialog")).not_to_be_visible()
+    assert page.evaluate("window.added[0].links") == {"sensor.temp": {"sensor.battery": "3" * 64}}
+
+
+def test_two_outlets_keep_their_own_meters_and_share_a_reading_only_once(selection):
+    page = selection
+    page.evaluate(
+        """() => {
+          const hass = document.querySelector("sber-wizard").hass;
+          const original = hass.callWS;
+          const device = { area:"Кухня", area_id:"kitchen", device:"Удлинитель", device_id:"strip",
+             entity_labels:[], device_labels:[], area_labels:[], category:"relay" };
+          const companions = {"sensor.voltage":{...device,name:"Напряжение",role:"voltage",revision:"0".repeat(64)}};
+          const channels = ["1", "2"].map(n => {
+            const power = "sensor.l"+n+"_power";
+            companions[power] = {...device,name:"Ватты "+n,role:"power",revision:n.repeat(64)};
+            return {...device,name:"Розетка "+n,entity_id:"switch.l"+n,revision:"a".repeat(64),
+              link_slots:{
+                power:{native:["sensor.l1_power","sensor.l2_power"], external:false, suggested:power,required:false},
+                voltage:{native:["sensor.voltage"], external:false, suggested:"sensor.voltage",required:false}
+              }};
+          });
+          hass.callWS = async msg => msg.type.endsWith("/list_selection")
+            ? {kept:43, labels:{}, channels, companions} : original(msg);
+        }"""
+    )
+    page.get_by_role("radio", name="Комнаты").check()
+    page.get_by_role("checkbox", name="Кухня").check()
+    page.get_by_role("button", name="Далее").click()
+    page.get_by_role("button", name="Связанные датчики (1)").click()
+    expect(page.get_by_role("combobox", name="Мощность")).to_have_value("sensor.l2_power")
+    expect(page.locator("select option[value='sensor.l1_power']")).to_be_disabled()
+    expect(page.locator("select option[value='sensor.voltage']")).to_be_disabled()
+    page.get_by_role("button", name="Проверить (2)").click()
+    expect(page.get_by_text("sensor.voltage", exact=True)).to_have_count(1)
+    page.get_by_role("button", name="Добавить (2)").click()
+    assert page.evaluate("window.added[0].links") == {
+        "switch.l1": {"sensor.l1_power": "1" * 64, "sensor.voltage": "0" * 64},
+        "switch.l2": {"sensor.l2_power": "2" * 64},
+    }
