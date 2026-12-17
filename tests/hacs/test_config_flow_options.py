@@ -23,6 +23,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
@@ -72,7 +73,7 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 
 
 @pytest.fixture
-def no_real_setup():
+async def no_real_setup(hass: HomeAssistant):
     """Neutralise the reload that ``OptionsFlowWithReload`` schedules on save.
 
     The options flow is exercised against an entry that was never set up,
@@ -83,11 +84,24 @@ def no_real_setup():
         patch("custom_components.sber_mqtt_bridge.async_unload_entry", return_value=True),
     ):
         yield
+        # Unload mocks while the patched handlers are still installed.
+        await hass.async_block_till_done()
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            if entry.state is ConfigEntryState.LOADED:
+                await hass.config_entries.async_unload(entry.entry_id)
 
 
 def _add_entry(hass: HomeAssistant, options: dict[str, Any]) -> MockConfigEntry:
     """Create and register a config entry carrying ``options``."""
-    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_DATA, options=options, unique_id="test_user")
+    # A legacy mock would trigger an unrelated options migration during reload.
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=MOCK_DATA,
+        options=options,
+        unique_id="test_user",
+        version=cf.SberMqttBridgeConfigFlow.VERSION,
+        minor_version=cf.SberMqttBridgeConfigFlow.MINOR_VERSION,
+    )
     entry.add_to_hass(hass)
     return entry
 
