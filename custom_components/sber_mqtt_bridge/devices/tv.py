@@ -13,7 +13,7 @@ from typing import ClassVar
 from .._generated.reference_values import FEATURE_ENUM_VALUES
 from ..sber_constants import SberFeature, SberValueType
 from ..sber_models import make_bool_value, make_enum_value, make_integer_value, make_state
-from .base_entity import AttrSpec, BaseEntity, _safe_bool_parser, _safe_int_parser
+from .base_entity import AttrSpec, BaseEntity, CommandResult, ServiceCallResult, _safe_bool_parser, _safe_int_parser
 from .utils.enum_matcher import invert_value_map, map_ha_values
 
 _LOGGER = logging.getLogger(__name__)
@@ -329,7 +329,7 @@ class TvEntity(BaseEntity):
         return {self.entity_id: {"states": states}}
 
     @property
-    def _cmd_handlers(self) -> dict[str, Callable[[dict], list[dict]]]:
+    def _cmd_handlers(self) -> dict[str, Callable[[dict], list[CommandResult]]]:
         """Return dispatch map from Sber feature key to handler method."""
         return {
             SberFeature.ON_OFF: self._cmd_on_off,
@@ -344,13 +344,13 @@ class TvEntity(BaseEntity):
             SberFeature.CUSTOM_KEY: self._cmd_custom_key,
         }
 
-    def _cmd_on_off(self, value: dict) -> list[dict]:
+    def _cmd_on_off(self, value: dict) -> list[CommandResult]:
         if value.get("type") != SberValueType.BOOL:
             return []
         on = value.get("bool_value", False)
         return [self._build_on_off_service_call(self.entity_id, self.get_entity_domain(), on)]
 
-    def _cmd_volume_int(self, value: dict) -> list[dict]:
+    def _cmd_volume_int(self, value: dict) -> list[CommandResult]:
         vol = _safe_int_parser(value.get("integer_value"))
         if vol is None:
             return []
@@ -363,7 +363,7 @@ class TvEntity(BaseEntity):
             )
         ]
 
-    def _cmd_mute(self, value: dict) -> list[dict]:
+    def _cmd_mute(self, value: dict) -> list[CommandResult]:
         muted = value.get("bool_value", False)
         return [
             self._build_service_call(
@@ -374,7 +374,7 @@ class TvEntity(BaseEntity):
             )
         ]
 
-    def _cmd_source(self, value: dict) -> list[dict]:
+    def _cmd_source(self, value: dict) -> list[CommandResult]:
         """Translate a Sber ``source`` value back to the HA input name.
 
         Sber sends its own vocabulary (``hdmi1``), while
@@ -409,19 +409,19 @@ class TvEntity(BaseEntity):
             self._build_service_call(self.get_entity_domain(), "select_source", self.entity_id, {"source": ha_source})
         ]
 
-    def _cmd_channel_int(self, value: dict) -> list[dict]:
+    def _cmd_channel_int(self, value: dict) -> list[CommandResult]:
         ch = _safe_int_parser(value.get("integer_value"))
         if ch is None:
             return []
         return [self._build_play_channel_call(ch)]
 
-    def _cmd_number(self, value: dict) -> list[dict]:
+    def _cmd_number(self, value: dict) -> list[CommandResult]:
         digit = _safe_int_parser(value.get("integer_value"))
         if digit is None:
             return []
         return [self._build_play_channel_call(digit)]
 
-    def _build_play_channel_call(self, channel: int) -> dict:
+    def _build_play_channel_call(self, channel: int) -> ServiceCallResult:
         return self._build_service_call(
             self.get_entity_domain(),
             "play_media",
@@ -432,7 +432,7 @@ class TvEntity(BaseEntity):
             },
         )
 
-    def _cmd_simple_enum(self, value: dict, service_map: dict[str, str]) -> list[dict]:
+    def _cmd_simple_enum(self, value: dict, service_map: dict[str, str]) -> list[CommandResult]:
         """Dispatch helper for ENUM features mapping to parameterless services."""
         enum_value = value.get("enum_value")
         service = service_map.get(enum_value or "")
@@ -440,7 +440,7 @@ class TvEntity(BaseEntity):
             return []
         return [self._build_service_call(self.get_entity_domain(), service, self.entity_id)]
 
-    def _cmd_custom_key(self, value: dict) -> list[dict]:
+    def _cmd_custom_key(self, value: dict) -> list[CommandResult]:
         custom = value.get("enum_value")
         if not custom:
             return []

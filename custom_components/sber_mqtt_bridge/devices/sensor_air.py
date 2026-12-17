@@ -48,7 +48,7 @@ SENSOR_AIR_CATEGORY = "sensor_air"
 # HA device_class aliases (fill_by_ha_state) pointing at the same field.
 # Most keys coincide in the two namespaces; the three that differ are
 # listed twice as explicit aliases.
-_MEASUREMENT_ROUTING: dict[str, tuple[str, type]] = {
+_MEASUREMENT_ROUTING: dict[str, tuple[str, type[int] | type[float]]] = {
     # role name (and identical device_class where applicable)
     "co2": ("_co2", int),
     "pm1": ("_pm1", int),
@@ -65,7 +65,7 @@ _MEASUREMENT_ROUTING: dict[str, tuple[str, type]] = {
 }
 
 
-def _parse_state(raw: str | None, parser: type) -> object | None:
+def _parse_state(raw: str | None, parser: type[int] | type[float]) -> float | None:
     """Return ``parser(raw)``, or ``None`` if raw is missing/unavailable/unparseable.
 
     Args:
@@ -77,7 +77,7 @@ def _parse_state(raw: str | None, parser: type) -> object | None:
     Returns:
         The parsed value, or ``None`` when the input can't be used.
     """
-    if raw in (None, "unknown", "unavailable", ""):
+    if raw is None or raw in ("unknown", "unavailable", ""):
         return None
     try:
         as_float = float(raw)

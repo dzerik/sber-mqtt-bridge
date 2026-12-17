@@ -32,6 +32,7 @@ from .const import (
     CONF_EXPOSED_ENTITIES,
 )
 from .custom_capabilities import get_custom_config
+from .device_info import device_hardware
 from .devices.base_entity import BaseEntity, DeviceData
 from .entity_selection import switch_source
 from .sber_entity_map import climate_device_class, create_sber_entity
@@ -364,6 +365,7 @@ class SberEntityLoader:
             sber_entity.device_id = None
             return
         device_area = area_reg.async_get_area(device.area_id) if area_reg and device.area_id else None
+        hardware = device_hardware(device_reg, device)
         device_data: DeviceData = {
             "id": device.id,
             # ``or ""`` keeps the TypedDict contract (``name: str``) for a
@@ -371,13 +373,13 @@ class SberEntityLoader:
             # falls back through ``or`` anyway, so "" and None behave alike.
             "name": device.name_by_user or device.name or "",
             "area_id": device_area.name if device_area else (device.area_id or ""),
-            "manufacturer": device.manufacturer or "Unknown",
-            "model": device.model or "Unknown",
-            "model_id": device.model_id or "",
-            "hw_version": device.hw_version or "1",
-            "sw_version": device.sw_version or "1",
-            "serial_number": device.serial_number or "",
-            "mac": _extract_mac(device.connections),
+            "manufacturer": (hardware.manufacturer if hardware else None) or "Unknown",
+            "model": (hardware.model if hardware else None) or "Unknown",
+            "model_id": (hardware.model_id if hardware else None) or "",
+            "hw_version": (hardware.hw_version if hardware else None) or "1",
+            "sw_version": (hardware.sw_version if hardware else None) or "1",
+            "serial_number": (hardware.serial_number if hardware else None) or "",
+            "mac": _extract_mac(hardware.connections if hardware else None),
         }
         try:
             sber_entity.link_device(device_data)

@@ -9,7 +9,15 @@ from typing import ClassVar
 
 from ..sber_constants import SberFeature, SberValueType
 from ..sber_models import make_bool_value, make_enum_value, make_integer_value, make_state
-from .base_entity import ROLE_HUMIDITY, AttrSpec, BaseEntity, CommandResult, _safe_bool_parser, _safe_int_parser
+from .base_entity import (
+    ROLE_HUMIDITY,
+    AttrSpec,
+    BaseEntity,
+    CommandResult,
+    _safe_bool_parser,
+    _safe_clamped_int_parser,
+    _safe_int_parser,
+)
 from .utils.documented_range import clamp_to_bounds, documented_integer_bounds
 
 _LOGGER = logging.getLogger(__name__)
@@ -105,7 +113,7 @@ class HumidifierEntity(BaseEntity):
         AttrSpec(
             field="_water_percentage",
             attr_keys=("water_level",),
-            parser=lambda v: max(0, min(100, int(float(v)))),
+            parser=lambda v: _safe_clamped_int_parser(v, 0, 100),
             default=None,
         ),
         AttrSpec(
@@ -129,7 +137,7 @@ class HumidifierEntity(BaseEntity):
         super().__init__(HUMIDIFIER_CATEGORY, entity_data)
         self.current_state = False
         self.target_humidity = None
-        self.current_humidity = None
+        self.current_humidity: float | None = None
         self.available_modes: list[str] = []
         self.mode: str | None = None
         self._min_humidity: int = 35
@@ -164,7 +172,7 @@ class HumidifierEntity(BaseEntity):
         """
         if role == "humidity":
             state_val = ha_state.get("state")
-            if state_val not in (None, "unknown", "unavailable"):
+            if state_val is not None and state_val not in ("unknown", "unavailable"):
                 with contextlib.suppress(TypeError, ValueError):
                     self.current_humidity = float(state_val)
 
@@ -301,14 +309,14 @@ class HumidifierEntity(BaseEntity):
             SberFeature.HVAC_NIGHT_MODE: self._cmd_night_mode,
         }
 
-    def _cmd_on_off(self, value: dict) -> list[dict]:
+    def _cmd_on_off(self, value: dict) -> list[CommandResult]:
         """Handle ``on_off``: turn the humidifier on / off in its own HA domain."""
         if value.get("type") != SberValueType.BOOL:
             return []
         on = value.get("bool_value", False)
         return [self._build_on_off_service_call(self.entity_id, self.get_entity_domain(), on)]
 
-    def _cmd_humidity(self, value: dict) -> list[dict]:
+    def _cmd_humidity(self, value: dict) -> list[CommandResult]:
         """Handle ``hvac_humidity_set`` / ``humidity``: set the target humidity."""
         humidity = _safe_int_parser(value.get("integer_value"))
         if humidity is None:
@@ -317,7 +325,7 @@ class HumidifierEntity(BaseEntity):
             self._build_service_call(self.get_entity_domain(), "set_humidity", self.entity_id, {"humidity": humidity})
         ]
 
-    def _cmd_mode(self, value: dict) -> list[dict]:
+    def _cmd_mode(self, value: dict) -> list[CommandResult]:
         """Handle ``hvac_air_flow_power`` / ``hvac_work_mode``: pick an HA mode."""
         sber_mode = value.get("enum_value")
         if sber_mode is None:
@@ -330,7 +338,7 @@ class HumidifierEntity(BaseEntity):
                 break
         return [self._build_service_call(self.get_entity_domain(), "set_mode", self.entity_id, {"mode": ha_mode})]
 
-    def _cmd_night_mode(self, value: dict) -> list[dict]:
+    def _cmd_night_mode(self, value: dict) -> list[CommandResult]:
         """Handle ``hvac_night_mode``: switch between a night mode and a normal one."""
         night_on = value.get("bool_value", False)
         domain = self.get_entity_domain()

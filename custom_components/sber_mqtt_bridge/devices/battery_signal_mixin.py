@@ -110,7 +110,7 @@ class BatteryAndSignalLinkMixin:
             ha_state: HA state dict with a ``'state'`` key.
         """
         state_val = ha_state.get("state")
-        if state_val in (None, "unknown", "unavailable"):
+        if state_val is None or state_val in ("unknown", "unavailable"):
             return
         if role == "battery":
             with contextlib.suppress(TypeError, ValueError):

@@ -694,13 +694,13 @@ class BaseEntity(ABC):
             self.device_id = entity_data.get("device_id")
             self.disabled_by = entity_data.get("disabled_by")
             self.entity_category = entity_data.get("entity_category")
-            self.entity_id = entity_data.get("entity_id")
+            self.entity_id = entity_data.get("entity_id") or ""
             self.has_entity_name = entity_data.get("has_entity_name")
             self.hidden_by = entity_data.get("hidden_by")
             self.icon = entity_data.get("icon")
             self.id = entity_data.get("id")
             self.labels = entity_data.get("labels", [])
-            self.name = entity_data.get("name")
+            self.name = entity_data.get("name") or ""
             self.options = entity_data.get("options", {})
             self.original_name = entity_data.get("original_name")
             self.platform = entity_data.get("platform")
@@ -1134,7 +1134,11 @@ class BaseEntity(ABC):
                     extra,
                 )
 
-        hardware = {key: str(device[key]) for key in ("manufacturer", "model") if device.get(key)}
+        hardware = {}
+        if device.get("manufacturer"):
+            hardware["manufacturer"] = str(device["manufacturer"])
+        if device.get("model"):
+            hardware["model"] = str(device["model"])
         descriptor: dict = {
             "id": f"{model_id}_{self._capability_digest(features, allowed, hardware)}",
             "manufacturer": device.get("manufacturer") or "Unknown",
@@ -1396,7 +1400,10 @@ class BaseEntity(ABC):
             return states
         kept: list[dict] = []
         for state in states:
-            key = state.get("key") if isinstance(state, dict) else None
+            if not isinstance(state, dict) or not isinstance(state.get("key"), str):
+                kept.append(state)
+                continue
+            key = state["key"]
             if key in drop:
                 _LOGGER.debug(
                     "Entity %s: dropping stale '%s' from the command echo — '%s' was just commanded",
@@ -1410,9 +1417,9 @@ class BaseEntity(ABC):
                     "Entity %s: echoing '%s' as %s — required by the commanded feature it governs",
                     self.entity_id,
                     key,
-                    override[str(key)],
+                    override[key],
                 )
-                kept.append({**state, "value": override[str(key)]})
+                kept.append({**state, "value": override[key]})
                 continue
             kept.append(state)
         return kept
@@ -1564,7 +1571,7 @@ class BaseEntity(ABC):
         Returns:
             Dict with 'url' key containing the HA service call descriptor.
         """
-        url: dict = {
+        url: ServiceCallUrl = {
             "type": SERVICE_CALL_TYPE,
             "domain": domain,
             "service": service,
@@ -1726,16 +1733,16 @@ class BaseEntity(ABC):
             The same results with same-service calls merged.
         """
         merged: list[CommandResult] = []
-        positions: dict[tuple[str, str, str], int] = {}
+        positions: dict[tuple[str, str, str], ServiceCallUrl] = {}
 
         def open_call(url: dict, signature: tuple[str, str, str]) -> None:
             """Append ``url`` as a fresh call and make it the merge target."""
-            positions[signature] = len(merged)
-            copied: dict = dict(url)
+            copied: ServiceCallUrl = {**url}
+            positions[signature] = copied
             data = url.get("service_data")
             if isinstance(data, dict):
                 copied["service_data"] = dict(data)
-            merged.append({"url": copied})  # type: ignore[typeddict-item]
+            merged.append({"url": copied})
 
         for result in results:
             url = result.get("url") if isinstance(result, dict) else None
@@ -1747,14 +1754,13 @@ class BaseEntity(ABC):
                 str(url.get("service")),
                 json.dumps(url.get("target") or {}, sort_keys=True, default=str),
             )
-            first = positions.get(signature)
-            if first is None:
+            target_url = positions.get(signature)
+            if target_url is None:
                 open_call(url, signature)
                 continue
             data = url.get("service_data")
             if not isinstance(data, dict) or not data:
                 continue
-            target_url: dict = merged[first]["url"]  # type: ignore[typeddict-item]
             current = target_url.get("service_data")
             if _breaks_exclusion(signature[0], signature[1], current if isinstance(current, dict) else {}, data):
                 _LOGGER.debug(

@@ -18,7 +18,7 @@ from ..sber_models import (
     make_integer_value,
     make_state,
 )
-from .base_entity import SENSOR_LINK_ROLES, AttrSpec, BaseEntity, _safe_int_parser
+from .base_entity import SENSOR_LINK_ROLES, AttrSpec, BaseEntity, CommandResult, _safe_int_parser
 from .utils.color_converter import ColorConverter
 from .utils.linear_converter import LinearConverter
 
@@ -337,7 +337,7 @@ class LightEntity(BaseEntity):
         return {self.entity_id: {"states": states}}
 
     @property
-    def _cmd_handlers(self) -> dict[str, Callable[[dict], list[dict]]]:
+    def _cmd_handlers(self) -> dict[str, Callable[[dict], list[CommandResult]]]:
         """Return dispatch map from Sber feature key to handler method."""
         return {
             SberFeature.ON_OFF: self._cmd_on_off,
@@ -347,14 +347,14 @@ class LightEntity(BaseEntity):
             SberFeature.LIGHT_COLOUR_TEMP: self._cmd_colour_temp,
         }
 
-    def _cmd_on_off(self, value: dict) -> list[dict]:
+    def _cmd_on_off(self, value: dict) -> list[CommandResult]:
         """Handle ``on_off`` feature: produce turn_on / turn_off call."""
         if value.get("type") != SberValueType.BOOL:
             return []
         on = value.get("bool_value", False)
         return [self._build_on_off_service_call(self.entity_id, self.get_entity_domain(), on)]
 
-    def _cmd_brightness(self, value: dict) -> list[dict]:
+    def _cmd_brightness(self, value: dict) -> list[CommandResult]:
         """Handle ``light_brightness``: set brightness via ``turn_on``."""
         sber_br_value = _safe_int_parser(value.get("integer_value"))
         if sber_br_value is None:
@@ -369,7 +369,7 @@ class LightEntity(BaseEntity):
             self._build_service_call(self.get_entity_domain(), "turn_on", self.entity_id, {"brightness": brightness})
         ]
 
-    def _cmd_colour(self, value: dict) -> list[dict]:
+    def _cmd_colour(self, value: dict) -> list[CommandResult]:
         """Handle ``light_colour``: set HSV color via ``turn_on``."""
         hsv_color = value.get("colour_value")
         if hsv_color is not None:
@@ -394,7 +394,7 @@ class LightEntity(BaseEntity):
             )
         ]
 
-    def _cmd_mode(self, value: dict) -> list[dict]:
+    def _cmd_mode(self, value: dict) -> list[CommandResult]:
         """Handle ``light_mode``: switch between white / colour.
 
         ``light_mode`` is a Sber-only concept — HA doesn't have it.  To
@@ -458,7 +458,7 @@ class LightEntity(BaseEntity):
             ]
         return [{"update_state": True}]
 
-    def _cmd_colour_temp(self, value: dict) -> list[dict]:
+    def _cmd_colour_temp(self, value: dict) -> list[CommandResult]:
         """Handle ``light_colour_temp``: set colour temperature via turn_on."""
         sber_color_temp = _safe_int_parser(value.get("integer_value"))
         if sber_color_temp is None:

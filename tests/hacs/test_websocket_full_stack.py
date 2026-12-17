@@ -186,6 +186,7 @@ def _register_devices(hass: HomeAssistant) -> None:
         "test_devices",
         "pump-uid",
         suggested_object_id="pump",
+        original_name="Pump",
         config_entry=owner,
         device_id=pump_device.id,
     )
@@ -708,6 +709,28 @@ class TestDevicesGroupedModule:
         result = await ok(admin, "list_categories")
         assert "light" in {category["id"] for category in result["categories"]}
 
+    async def test_child_keeps_identity_and_uses_parent_model(self, hass: HomeAssistant, admin: Any) -> None:
+        registry = dr.async_get(hass)
+        if not hasattr(registry, "async_get_or_create_child"):
+            pytest.skip("This HA release has no child devices")
+        owner = MockConfigEntry(domain="multi_output")
+        owner.add_to_hass(hass)
+        parent = registry.async_get_or_create(
+            config_entry_id=owner.entry_id, identifiers={("multi_output", "master")}, model="Strip", manufacturer="Acme"
+        )
+        child = registry.async_get_or_create_child(
+            config_entry_id=owner.entry_id, identifiers={("multi_output", "port")}, parent_device_id=parent.id, name="Port"
+        )
+        channel = er.async_get(hass).async_get_or_create(
+            "light", "multi_output", "child", config_entry=owner, device_id=child.id, suggested_object_id="port"
+        )
+        result = await ok(admin, "list_devices_for_category", category="light")
+        group = next(g for g in result["devices"] if g["primary"]["entity_id"] == channel.entity_id)
+        assert group["device_id"] == child.id
+        assert group["name"] == "Port"
+        assert group["model"] == "Strip"
+        assert group["manufacturer"] == "Acme"
+
     async def test_list_devices_for_category(self, admin: Any) -> None:
         result = await ok(admin, "list_devices_for_category", category="light")
         assert result["category"] == "light"
@@ -731,9 +754,7 @@ class TestDevicesGroupedModule:
         result = await ok(
             admin,
             "add_ha_device",
-            device_id=next(
-                device.id for device in dr.async_get(hass).devices.values() if device.name == PUMP_DEVICE_NAME
-            ),
+            device_id=er.async_get(hass).async_get(PUMP).device_id,
             primary_entity_id=PUMP,
             category="relay",
             name="Насос",
@@ -1155,7 +1176,8 @@ class TestPanelSelection:
         result = await ok(admin, "list_selection")
         rows = {r["entity_id"]: r for r in result["channels"]}
         slot = rows[LAMP_TEMP]["link_slots"]["humidity"]
-        assert slot["external"] and not slot["suggested"]
+        assert slot["external"]
+        assert not slot["suggested"]
         selection = {eid: rows[eid]["revision"] for eid in [LAMP_TEMP, PUMP]}
         links = {
             owner: {sensor: result["companions"][sensor]["revision"]}
@@ -2226,7 +2248,7 @@ class TestSystemHealth:
         from custom_components.sber_mqtt_bridge.system_health import system_health_info
 
         keys = set(await system_health_info(hass))
-        base = Path(__file__).resolve().parents[2] / "custom_components" / "sber_mqtt_bridge"
+        base = Path(__file__).parents[2] / "custom_components" / "sber_mqtt_bridge"
         for name in ("strings.json", "translations/en.json", "translations/ru.json"):
             labels = json.loads((base / name).read_text(encoding="utf-8"))["system_health"]["info"]
             assert keys == set(labels), name
@@ -2925,9 +2947,7 @@ class TestPanelChangesKeepTheMqttSession:
         await ok(
             admin,
             "add_ha_device",
-            device_id=next(
-                device.id for device in dr.async_get(hass).devices.values() if device.name == PUMP_DEVICE_NAME
-            ),
+            device_id=er.async_get(hass).async_get(PUMP).device_id,
             primary_entity_id=PUMP,
             category="relay",
             name="Насос",
@@ -2950,9 +2970,7 @@ class TestPanelChangesKeepTheMqttSession:
         await ok(
             admin,
             "add_ha_device",
-            device_id=next(
-                device.id for device in dr.async_get(hass).devices.values() if device.name == LAMP_DEVICE_NAME
-            ),
+            device_id=er.async_get(hass).async_get(LAMP).device_id,
             primary_entity_id=LAMP,
             category="light",
             name="Мастер",

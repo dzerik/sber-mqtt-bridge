@@ -5,10 +5,18 @@
 ```bash
 git clone https://github.com/dzerik/sber-mqtt-bridge.git
 cd sber-mqtt-bridge
-uv venv .venv
+uv venv --python 3.14 .venv
 source .venv/bin/activate
-uv pip install aiomqtt pytest pytest-asyncio pytest-homeassistant-custom-component pytest-cov ruff mypy
+uv pip install --constraint=.github/workflows/constraints.txt aiomqtt pytest pytest-asyncio \
+  pytest-homeassistant-custom-component==0.13.375 pytest-cov pytest-timeout pytest-xdist ruff mypy
+uv pip install "$(python -c 'import json,pathlib,homeassistant.components.frontend as f; print(json.loads(pathlib.Path(f.__file__).with_name("manifest.json").read_text())["requirements"][0])')"
+export MYPYPATH=tools/typing/ha_probatio
 ```
+
+CI проверяет HA 2026.10.4 и 2026.4.4 в отдельных окружениях. Для базовой версии
+замените версию плагина на `0.13.325` и выполните `unset MYPYPATH`. На новой версии
+файл типов отражает подстановку Probatio вместо Voluptuous при запуске HA.
+`mypy custom_components/sber_mqtt_bridge/` проверяет все модули устройств.
 
 ## Запуск тестов
 

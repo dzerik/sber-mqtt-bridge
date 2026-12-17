@@ -1658,6 +1658,7 @@ class TestTimerFollowsTheOptionValue:
         assert set(bridge._confirm_tasks) == {DEFERRED_SLOT}, "отсчёт обязан быть заведён"
 
         await bridge.async_update_entity_options(RELAY, {"auto_close_time": 0.0})
+        bridge._ack_audit.cancel()
 
         leftovers = cancel_all_confirms(bridge)
         assert entity.auto_close_time == 0.0
@@ -1675,6 +1676,7 @@ class TestTimerFollowsTheOptionValue:
         await set_contact(bridge, hass, "on")
 
         await bridge.async_update_entity_options(RELAY, {"auto_close_time": AUTO_CLOSE})
+        bridge._ack_audit.cancel()
 
         leftovers = cancel_all_confirms(bridge)
         assert entity.auto_close_time == AUTO_CLOSE

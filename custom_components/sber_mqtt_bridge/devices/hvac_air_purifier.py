@@ -12,7 +12,7 @@ from typing import ClassVar
 
 from ..sber_constants import SberFeature
 from ..sber_models import make_bool_value, make_enum_value, make_state
-from .base_entity import AttrSpec, BaseEntity, CommandResult, _safe_bool_parser, _safe_int_parser
+from .base_entity import AttrSpec, CommandResult, _safe_bool_parser, _safe_int_parser
 from .fan_speed_mixin import SBER_SPEED_VALUES, FanSpeedMixin
 from .hvac_fan import _FAN_FEATURE_SET_SPEED
 
@@ -22,7 +22,7 @@ HVAC_AIR_PURIFIER_CATEGORY = "hvac_air_purifier"
 """Sber device category for air purifier entities."""
 
 
-class HvacAirPurifierEntity(FanSpeedMixin, BaseEntity):
+class HvacAirPurifierEntity(FanSpeedMixin):
     """Sber air purifier entity for purifier fan devices.
 
     Maps HA fan entities (with device_class purifier/air_purifier) to the

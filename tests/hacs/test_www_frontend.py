@@ -3410,7 +3410,8 @@ class TestCopyComesBeforeTheJson:
         src = _read(path)
         cut = src.index(before)
         button = src.rfind("<sber-copy-button", 0, cut)
-        assert button != -1 and src.count("\n", button, cut) <= 2, f"{path}: no copy button right before the cut payload"
+        assert button != -1
+        assert src.count("\n", button, cut) <= 2, f"{path}: no copy button right before the cut payload"
         assert "./sber-copy-button.js${_q}" in src
 
     def test_old_trailing_copy_icon_is_gone(self):
@@ -3439,7 +3440,8 @@ class TestCopyComesBeforeTheJson:
             for match in re.finditer(r'<textarea class="json-editor', src):
                 editors += 1
                 button = src.rfind("<sber-copy-button", 0, match.start())
-                assert button != -1 and src.count("\n", button, match.start()) <= 1, f"{name}: editor without copy"
+                assert button != -1
+                assert src.count("\n", button, match.start()) <= 1, f"{name}: editor without copy"
             assert "./sber-copy-button.js${_q}" in src
         assert editors == 3
 
@@ -3462,7 +3464,8 @@ class TestCopyComesBeforeTheJson:
                 i for i in (row.find("formatSberValue("), row.find("${displayVal}"), row.find("${display}")) if i != -1
             )
             button = row.find("<sber-copy-button")
-            assert button != -1 and button < first_value, f"{path}: a {method} row has no copy before its value"
+            assert button != -1
+            assert button < first_value, f"{path}: a {method} row has no copy before its value"
         assert "./sber-copy-button.js${_q}" in _read(path)
 
 

@@ -28,6 +28,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
+from .device_info import DeviceRef, device_hardware
 from .devices.base_entity import (
     ENERGY_LINK_ROLES,
     BaseEntity,
@@ -470,7 +471,7 @@ class HaDeviceGrouper:
     def _build_group(
         self,
         *,
-        device: dr.DeviceEntry,
+        device: DeviceRef,
         device_entries: list[er.RegistryEntry],
         sber_category: str,
         role_index: dict[str, list[tuple[str, er.RegistryEntry]]],
@@ -560,11 +561,13 @@ class HaDeviceGrouper:
             for alt_entry in alternative_entries
         ]
 
+        hardware = device_hardware(self._device_reg, device)
+        model = (hardware.model or "") if hardware else ""
         return DeviceGroup(
             device_id=device.id,
-            name=device.name_by_user or device.name or device.model or device.id,
-            manufacturer=device.manufacturer or "",
-            model=device.model or "",
+            name=device.name_by_user or device.name or model or device.id,
+            manufacturer=(hardware.manufacturer or "") if hardware else "",
+            model=model,
             area=self._resolve_area(device.area_id),
             identifiers=sorted(device.identifiers or set()),
             primary=primary,
@@ -663,7 +666,7 @@ class HaDeviceGrouper:
         *,
         device_entries: list[er.RegistryEntry],
         primary_entity_id: str,
-        device: dr.DeviceEntry,
+        device: DeviceRef,
         accepted_roles: tuple[LinkableRole, ...],
     ) -> tuple[list[GroupedEntity], list[GroupedEntity]]:
         """Classify non-primary siblings into (linked_native, unsupported).
@@ -767,7 +770,7 @@ class HaDeviceGrouper:
             return []
 
         results: list[GroupedEntity] = []
-        origin_cache: dict[str, dr.DeviceEntry | None] = {}
+        origin_cache: dict[str, DeviceRef | None] = {}
         for link_role in accepted_role_names:
             for other_device_id, entry in role_index.get(link_role, []):
                 if other_device_id == primary_device_id:
@@ -780,7 +783,10 @@ class HaDeviceGrouper:
                 origin_device = origin_cache[other_device_id]
                 if origin_device is None:
                     continue
-                origin_name = origin_device.name_by_user or origin_device.name or origin_device.model or other_device_id
+                origin_name = origin_device.name_by_user or origin_device.name
+                if not origin_name:
+                    hardware = device_hardware(self._device_reg, origin_device)
+                    origin_name = (hardware.model if hardware else None) or other_device_id
                 results.append(
                     self._build_grouped_entity(
                         entry=entry,
@@ -822,7 +828,7 @@ class HaDeviceGrouper:
         entry: er.RegistryEntry,
         role: EntityRole,
         sber_category: str | None,
-        device: dr.DeviceEntry | None,
+        device: DeviceRef | None,
         link_role: str | None = None,
         preselected: bool = False,
         is_cross_device: bool = False,

@@ -147,7 +147,7 @@ class CurtainEntity(BatteryAndSignalLinkMixin, BaseEntity):
             One of ``open`` / ``close`` / ``opening`` / ``closing``.
         """
         sber_pos = self._convert_position(self.current_position)
-        open_state = HA_TO_SBER_OPEN_STATE.get(self.state, "close" if sber_pos == 0 else "open")
+        open_state = HA_TO_SBER_OPEN_STATE.get(self.state or "", "close" if sber_pos == 0 else "open")
         if open_state in TRANSITIONAL_OPEN_STATES:
             return open_state
         return "open" if sber_pos > 0 else "close"
@@ -217,7 +217,7 @@ class CurtainEntity(BatteryAndSignalLinkMixin, BaseEntity):
             SberFeature.OPEN_SET: self._cmd_open_set,
         }
 
-    def _cmd_set_position(self, value: dict) -> list[dict]:
+    def _cmd_set_position(self, value: dict) -> list[CommandResult]:
         """Handle ``open_percentage`` — drive the cover to an absolute position.
 
         The service domain is taken from the entity id rather than
@@ -238,7 +238,7 @@ class CurtainEntity(BatteryAndSignalLinkMixin, BaseEntity):
             )
         ]
 
-    def _cmd_open_set(self, value: dict) -> list[dict]:
+    def _cmd_open_set(self, value: dict) -> list[CommandResult]:
         """Handle ``open_set`` — open / close / stop the cover.
 
         Uses :meth:`get_entity_domain` for the same reason as

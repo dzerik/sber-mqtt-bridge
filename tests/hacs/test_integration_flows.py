@@ -949,6 +949,7 @@ class TestCurtainFlows:
                 new_callable=AsyncMock,
             ):
                 await bridge._handle_sber_command(payload)
+                await _drain_tasks(hass)
 
             calls = hass.services.async_call.call_args_list
             service_calls = [c for c in calls if c.kwargs.get("service") == expected_service]

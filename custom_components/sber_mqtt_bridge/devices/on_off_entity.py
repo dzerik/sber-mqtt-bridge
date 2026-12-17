@@ -259,7 +259,7 @@ class OnOffEntity(BaseEntity):
             why re-interpreting it would break the integrations that
             actually fill those attributes.
         """
-        linked = getattr(self, _ENERGY_LINKED_FIELDS[feature])
+        linked: int | None = getattr(self, _ENERGY_LINKED_FIELDS[feature])
         if linked is not None:
             return linked
         return to_sber_energy_attribute(feature, getattr(self, _ENERGY_ATTR_FIELDS[feature]), self.category)

@@ -26,7 +26,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.selector import (
-    EntityFilterSelectorConfig,
     EntitySelector,
     EntitySelectorConfig,
     SelectOptionDict,
@@ -681,9 +680,7 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
                             EntitySelectorConfig(
                                 multiple=True,
                                 exclude_entities=catalog.excluded_ids,
-                                filter=EntityFilterSelectorConfig(
-                                    domain=SUPPORTED_DOMAINS,
-                                ),
+                                filter={"domain": SUPPORTED_DOMAINS},
                             )
                         ),
                     }

@@ -7,11 +7,9 @@ import pytest
 from custom_components.sber_mqtt_bridge.devices.base_entity import (
     ROLE_CO2,
     ROLE_HCHO,
-    ROLE_HUMIDITY,
     ROLE_PM1,
     ROLE_PM10,
     ROLE_PM25,
-    ROLE_TEMPERATURE,
     ROLE_TVOC,
     LinkableRole,
 )
