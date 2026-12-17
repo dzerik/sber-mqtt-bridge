@@ -608,6 +608,7 @@ EXPECTED_ELEMENTS = {
     "sber-validation",
     "sber-wizard",
     "sber-selection",
+    "sber-label-rules",
 }
 
 # Enough of a DOM for lit and the components to evaluate.  Not a rendering

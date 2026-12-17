@@ -39,6 +39,7 @@ from .const import (
     CONF_CONFIG_SETTLE_DELAY,
     CONF_ENTITY_TYPE_OVERRIDES,
     CONF_EXPOSED_ENTITIES,
+    CONF_LABEL_RULES,
     CONF_SBER_BROKER,
     CONF_SBER_LOGIN,
     CONF_SBER_PASSWORD,
@@ -53,6 +54,7 @@ from .const import (
     SETTINGS_DEFAULTS,
 )
 from .entity_selection import DOMAIN_PRIORITY, SelectionCatalog
+from .label_rules import manual_selection
 from .mqtt_errors import ERROR_CANNOT_CONNECT, ERROR_INVALID_AUTH, connection_error_key
 from .sber_entity_map import (
     SUPPORTED_DOMAINS,
@@ -324,6 +326,14 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
             The finished flow result.
         """
         new_options = {**self.config_entry.options, **updates}
+        if CONF_EXPOSED_ENTITIES in updates:
+            selected = updates[CONF_EXPOSED_ENTITIES]
+            if selected:
+                manual_selection(
+                    new_options, set(self.config_entry.options.get(CONF_EXPOSED_ENTITIES, [])) - set(selected)
+                )
+            else:
+                new_options.pop(CONF_LABEL_RULES, None)
         self._async_apply_live(new_options)
         return self.async_create_entry(data=new_options)
 

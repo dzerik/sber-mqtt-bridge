@@ -15,7 +15,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
 
-from ..const import CONF_ENTITY_TYPE_OVERRIDES, CONF_EXPOSED_ENTITIES
+from ..const import CONF_ENTITY_TYPE_OVERRIDES, CONF_EXPOSED_ENTITIES, CONF_LABEL_RULES
 from ..device_grouper import CROSS_DEVICE_EXCLUDED_ROLES, effective_device_class, pick_role_match
 from ..devices.base_entity import BaseEntity, resolve_link_role
 from ..entity_selection import SelectionCatalog
@@ -164,7 +164,9 @@ async def ws_list_selection(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any], entry: ConfigEntry
 ) -> None:
     """Return one snapshot for the panel's label, area, domain and all-channel filters."""
-    connection.send_result(msg["id"], _selection(hass, entry))
+    result = _selection(hass, entry)
+    result["rule_count"] = len(entry.options.get(CONF_LABEL_RULES, {}).get("labels", ()))
+    connection.send_result(msg["id"], result)
 
 
 def _checked_links(

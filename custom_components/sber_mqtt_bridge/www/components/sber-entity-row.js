@@ -203,7 +203,8 @@ class SberEntityRow extends LitElement {
           padding: 0;
         }
         /* Name — prominent, full width */
-        .cell-name {
+        .export-source { font-size: 12px; color: var(--secondary-text-color); overflow-wrap: anywhere; }
+    .cell-name {
           flex: 0 0 100%;
           order: 1;
           font-size: 15px;
@@ -382,7 +383,11 @@ class SberEntityRow extends LitElement {
           aria-label="${t(this.hass, 'row.details', { entity: d.name || d.entity_id })}"
           @click=${this._onShowDetail}
           @keydown=${(e) => this._onKeyActivate(e, this._onShowDetail)}
-        >${d.name || "\u2014"}</span>${d.linked_entities ? html` <span class="feature-tag" style="background:var(--info-color,#2196f3);color:#fff">\u{1F517} +${Object.keys(d.linked_entities).length}</span>` : ""}</td>
+        >${d.name || "\u2014"}</span>${d.linked_entities ? html` <span class="feature-tag" style="background:var(--info-color,#2196f3);color:#fff">\u{1F517} +${Object.keys(d.linked_entities).length}</span>` : ""}
+        ${d.export_labels?.length ? html`
+          <div class="export-source">${d.manual ? t(this.hass, "rules.manual") + " · " : ""}
+            ${t(this.hass, "rules.automatic")} · ${d.export_labels.join(", ")}</div>` : ""}
+      </td>
       <td class="cell-cat"><code>${d.sber_category}</code></td>
       <td class="cell-feat">
         <div class="features">

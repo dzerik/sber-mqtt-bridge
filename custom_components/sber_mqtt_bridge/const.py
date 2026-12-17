@@ -27,6 +27,9 @@ CONF_SBER_TRUSTED_CERTIFICATE = "sber_trusted_certificate"
 
 # Options keys
 
+CONF_LABEL_RULES = "label_export_rules"
+"""Opt-in label choices and provenance of automatically exported registry entries."""
+
 CONF_EXPOSED_ENTITIES = "exposed_entities"
 """Options key for the list of HA entity IDs exposed to Sber."""
 
@@ -169,6 +172,7 @@ CONF_GATE_OPTIONS = CONF_ENTITY_OPTIONS
 HOT_APPLY_ENTITY_OPTION_KEYS: frozenset[str] = frozenset(
     {
         CONF_EXPOSED_ENTITIES,
+        CONF_LABEL_RULES,
         CONF_ENTITY_TYPE_OVERRIDES,
         CONF_ENTITY_LINKS,
         CONF_ENTITY_OPTIONS,

@@ -469,6 +469,10 @@ class SberMqttPanel extends LitElement {
             : `Add failed: ${names}`,
           "error"
         );
+      } else if (d.rules) {
+        this._showToast(confirmed
+          ? t(this.hass, "rules.saved", {added:added.length, removed:d.removed})
+          : t(this.hass, "selection.unconfirmed"), confirmed ? "success" : "info");
       } else if (d.bulk) {
         const key = !confirmed ? "unconfirmed" : added.length ? "completed" : "already";
         this._showToast(t(this.hass, `selection.${key}`, { count: added.length }), confirmed ? "success" : "info");

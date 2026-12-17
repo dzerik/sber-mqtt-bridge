@@ -56,6 +56,7 @@ from .entities import (
     ws_update_gate_options,
 )
 from .io_export import ws_export, ws_import, ws_update_redefinitions
+from .label_rules import ws_preview_label_rules, ws_save_label_rules
 from .links import ws_auto_link_all, ws_set_entity_links
 from .log import ws_clear_message_log, ws_message_log, ws_subscribe_messages
 from .raw import ws_raw_config, ws_raw_states, ws_send_raw_config, ws_send_raw_state
@@ -119,6 +120,7 @@ __all__ = [
     "ws_list_traces",
     "ws_list_validation_issues",
     "ws_message_log",
+    "ws_preview_label_rules",
     "ws_publish_one_status",
     "ws_raw_config",
     "ws_raw_states",
@@ -127,6 +129,7 @@ __all__ = [
     "ws_remove_trusted_certificate",
     "ws_replay_message",
     "ws_republish",
+    "ws_save_label_rules",
     "ws_send_raw_config",
     "ws_send_raw_state",
     "ws_set_entity_links",
@@ -158,6 +161,8 @@ _COMMANDS = (
     ws_add_ha_device,
     ws_list_selection,
     ws_add_selection,
+    ws_preview_label_rules,
+    ws_save_label_rules,
     # Entity management (raw / fallback)
     ws_add_entities,
     ws_remove_entities,

@@ -129,8 +129,37 @@ def keys_rendered_by_the_panel() -> dict[str, list[str]]:
     for path in sorted(WWW.rglob("*.js")):
         if path == LOCALIZE_JS or "vendor" in path.parts:
             continue
-        for key in T_CALL_RE.findall(path.read_text(encoding="utf-8")):
+        source = path.read_text(encoding="utf-8")
+        for key in T_CALL_RE.findall(source):
             found.setdefault(key, []).append(path.name)
+        if path.name == "sber-label-rules.js":
+            # Row reasons come from HA rather than a literal t() call.
+            keys = set(re.findall(r'this\._text\("([a-z_]+)"', source))
+            keys.update(
+                {
+                    "added",
+                    "removed",
+                    "automatic",
+                    "manual",
+                    "config",
+                    "diagnostic",
+                    "hidden",
+                    "represented",
+                    "linked",
+                    "excluded",
+                    "disabled",
+                    "required",
+                    "unsupported",
+                    "replaced",
+                    "missing",
+                    "check",
+                    "disable",
+                    "save",
+                    "confirm",
+                }
+            )
+            for key in keys:
+                found.setdefault(f"rules.{key}", []).append(path.name)
     return found
 
 

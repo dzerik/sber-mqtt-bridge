@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -40,7 +41,7 @@ TYPED_MODULES = (
 )
 """Модули, для которых mypy обязан быть зелёным."""
 
-MYPY_CACHE_DIR = Path(tempfile.gettempdir()) / "sber-mqtt-bridge-mypy-cache"
+MYPY_CACHE_DIR = Path(tempfile.gettempdir()) / "sber-mqtt-bridge-mypy-cache" / version("homeassistant")
 """Кэш вне репозитория: повторный прогон занимает секунды, а рабочее дерево
 не обрастает неотслеживаемым ``.mypy_cache/``."""
 

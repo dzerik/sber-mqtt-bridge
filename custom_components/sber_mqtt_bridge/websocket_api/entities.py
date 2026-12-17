@@ -21,6 +21,7 @@ from ..const import (
     CONF_ENTITY_OPTIONS,
     CONF_ENTITY_TYPE_OVERRIDES,
     CONF_EXPOSED_ENTITIES,
+    CONF_LABEL_RULES,
 )
 from ..devices.gate import (
     GATE_OPTION_AUTO_CLOSE_TIME,
@@ -30,6 +31,7 @@ from ..devices.gate import (
     IMPULSE_SERVICE_OPTIONS,
 )
 from ..entity_selection import linked_entity_ids
+from ..label_rules import manual_selection
 from ._common import (  # noqa: F401 — get_bridge / get_config_entry re-exported for test patching
     ENTITY_OPTIONS_SCHEMA,
     OVERRIDABLE_CATEGORIES,
@@ -168,6 +170,7 @@ async def ws_remove_entities(
         # options mapping, so neither write loses the other's keys.
         new_options = dict(entry.options)
         new_options[CONF_EXPOSED_ENTITIES] = new_list
+        manual_selection(new_options, to_remove.intersection(current))
         new_options[CONF_ENTITY_TYPE_OVERRIDES] = overrides
         new_options[CONF_ENTITY_LINKS] = entity_links
         new_options[CONF_ENTITY_OPTIONS] = entity_options
@@ -386,6 +389,7 @@ async def ws_clear_all(
     new_options = dict(entry.options)
     previous_count = len(new_options.get(CONF_EXPOSED_ENTITIES, []))
     new_options[CONF_EXPOSED_ENTITIES] = []
+    new_options.pop(CONF_LABEL_RULES, None)
     new_options[CONF_ENTITY_TYPE_OVERRIDES] = {}
     new_options[CONF_ENTITY_LINKS] = {}
     new_options[CONF_ENTITY_OPTIONS] = {}

@@ -128,7 +128,7 @@ class SelectionCatalog:
         for wrapper in sorted(
             wrappers, key=lambda e: (e.entity_id not in exposed, -DOMAIN_PRIORITY.get(e.domain, 0), e.entity_id)
         ):
-            if wrapper.entity_id not in exposed and self._skip_reason(wrapper):
+            if wrapper.entity_id not in exposed and self.skip_reason(wrapper):
                 continue
             source = switch_source(hass, registry, wrapper)
             if source:
@@ -149,7 +149,7 @@ class SelectionCatalog:
             return "hidden"
         return None
 
-    def _skip_reason(self, entry: er.RegistryEntry) -> str | None:
+    def skip_reason(self, entry: er.RegistryEntry) -> str | None:
         """Automatic selection requires an exportable type as well as a visible control."""
         if reason := self.manual_reason(entry):
             return reason
@@ -160,7 +160,7 @@ class SelectionCatalog:
         return [
             e
             for e in self.entries
-            if e.entity_id not in self.exposed and e.domain in SUPPORTED_DOMAINS and not self._skip_reason(e)
+            if e.entity_id not in self.exposed and e.domain in SUPPORTED_DOMAINS and not self.skip_reason(e)
         ]
 
     def bulk(self, domains: list[str], labels: list[str] | None = None) -> BulkSelection:
@@ -178,7 +178,7 @@ class SelectionCatalog:
                 continue
             if labels is not None and not entry.labels.intersection(labels):
                 continue
-            if reason := self._skip_reason(entry):
+            if reason := self.skip_reason(entry):
                 result.skipped[reason] += 1
             else:
                 candidates.append(entry)

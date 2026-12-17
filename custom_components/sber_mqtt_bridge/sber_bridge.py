@@ -58,6 +58,7 @@ from .devices.base_entity import BaseEntity
 from .devtools_hub import DevToolsHub
 from .entity_registry import SberEntityLoader
 from .ha_state_forwarder import HaStateForwarder
+from .label_rules import track_label_rules
 from .mqtt_client_service import (
     MqttClientService,
     MqttReconnectRequested,
@@ -1506,6 +1507,9 @@ class SberBridge:
 
         full_uuid = await instance_id.async_get(self._hass)
         self._ha_instance_id_prefix = full_uuid[:8]
+        # Reconcile before loading devices (or before the HA-started callback
+        # reloads them) so the first MQTT config contains the final list.
+        self._unsub_lifecycle_listeners.append(track_label_rules(self._hass, self._entry, self))
         self._load_exposed_entities()
         self._subscribe_ha_events()
         self._unsub_lifecycle_listeners.append(
