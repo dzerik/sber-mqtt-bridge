@@ -227,7 +227,7 @@ class VacuumCleanerEntity(BaseEntity):
         """
         if role == "battery":
             state_val = ha_state.get("state")
-            if state_val not in (None, "unknown", "unavailable"):
+            if state_val is not None and state_val not in ("unknown", "unavailable"):
                 with contextlib.suppress(TypeError, ValueError):
                     self._battery_level = int(float(state_val))
 

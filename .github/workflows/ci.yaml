@@ -33,38 +33,67 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
       - name: Install ruff
         run: uv pip install --constraint=.github/workflows/constraints.txt ruff
       - name: Ruff check
-        run: ruff check custom_components/
+        run: |
+          ruff check custom_components/
+          ruff check tests/ --select E4,E7,E9,F,ASYNC,PT018
       - name: Ruff format check
         run: ruff format --check custom_components/
       - name: Codegen drift check
         run: python tools/codegen.py --check
 
-  test:
-    name: Test (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # 3.13 dropped: HA 2026.4+ and pytest-homeassistant-custom-component
-        # 0.13.317+ require 3.14, so a 3.13 leg could only ever install an
-        # ancient HA and told us nothing about what users run.
-        python-version: ['3.14']
+  wizard:
+    name: Wizard (Chromium)
+    # Playwright 1.58 has no Chromium build for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install browser test dependencies
+        run: |
+          uv pip install --constraint=.github/workflows/constraints.txt pytest playwright
+          python -m playwright install --with-deps chromium
+      - name: Test channel selection
+        run: python -m pytest -q tests/browser/
+
+  test:
+    name: Test (HA ${{ matrix.ha }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ha: "2026.4.4"
+            plugin: "0.13.325"
+            mypypath: ""
+          - ha: "2026.10.4"
+            plugin: "0.13.375"
+            mypypath: tools/typing/ha_probatio
+    env:
+      MYPYPATH: ${{ matrix.mypypath }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
           allow-prereleases: true
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
@@ -82,7 +111,8 @@ jobs:
           # the config_flow suite started running in CI.
           uv pip install --constraint=.github/workflows/constraints.txt \
             aiomqtt pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout \
-            pytest-homeassistant-custom-component syrupy pydantic ruff
+            "pytest-homeassistant-custom-component==${{ matrix.plugin }}" \
+            "homeassistant==${{ matrix.ha }}" syrupy pydantic ruff
       - name: Install hass_frontend (required by config_flow tests)
         # The config_flow tests set up HA's `frontend` component, which
         # imports the `hass_frontend` module. It is NOT a transitive
@@ -115,8 +145,19 @@ jobs:
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: uv pip install --constraint=.github/workflows/constraints.txt mypy
       - name: Mypy
-        # Modules with type errors that predate this gate are listed in
-        # [[tool.mypy.overrides]] in pyproject.toml (a ratchet); every other
-        # module — and every new one — must type-check cleanly.
+        # Include every device module on both HA releases.
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: mypy custom_components/sber_mqtt_bridge/
+
+  required-tests:
+    # Preserve the protected branch's required status name across matrix changes.
+    name: Test (Python 3.14)
+    needs: [test, wizard]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both HA versions and the browser suite
+        env:
+          HA_RESULT: ${{ needs.test.result }}
+          BROWSER_RESULT: ${{ needs.wizard.result }}
+        run: test "$HA_RESULT" = success && test "$BROWSER_RESULT" = success

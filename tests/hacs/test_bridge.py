@@ -365,6 +365,9 @@ class TestSberBridgeEchoFix:
 
         b._ack_audit.cancel()
         b._state_forwarder.unsubscribe_all()
+        for task in created_tasks:
+            task.cancel()
+        await asyncio.gather(*created_tasks, return_exceptions=True)
 
     @pytest.mark.asyncio
     async def test_sber_command_state_change_is_published(self, bridge):

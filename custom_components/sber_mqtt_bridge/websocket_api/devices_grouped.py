@@ -19,6 +19,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 
 from ..const import (
     CONF_ENTITY_LINKS,
@@ -27,6 +28,7 @@ from ..const import (
 )
 from ..device_grouper import HaDeviceGrouper, effective_device_class
 from ..devices.base_entity import resolve_link_role
+from ..entity_selection import available_for_export, linked_entity_ids
 from ..sber_entity_map import (
     CATEGORY_DOMAIN_MAP,
     CATEGORY_GROUPS,
@@ -121,6 +123,9 @@ async def ws_list_devices_for_category(
 
     entry = get_config_entry(hass)
     exposed: set[str] = set(entry.options.get(CONF_EXPOSED_ENTITIES, [])) if entry else set()
+    if entry:
+        # Keep linked sensors visible as part of their device, never as new primaries.
+        exposed.update(linked_entity_ids(entry.options))
     grouper = HaDeviceGrouper(hass, exposed_ids=exposed)
     groups = grouper.list_for_category(category)
 
@@ -157,6 +162,7 @@ class _AddDeviceError(Exception):
 
 
 def _validate_primary(
+    hass: HomeAssistant,
     msg: dict[str, Any],
     entity_reg: Any,
 ) -> tuple[Any, Any, set[str]]:
@@ -179,6 +185,8 @@ def _validate_primary(
     primary_entry = entity_reg.async_get(primary_id)
     if primary_entry is None:
         raise _AddDeviceError("primary_not_found", f"Entity {primary_id} not in registry")
+    if not available_for_export(primary_entry, dr.async_get(hass)):
+        raise _AddDeviceError("primary_unavailable", f"Entity {primary_id} can no longer be exported")
 
     device_id: str = msg["device_id"]
     # Orphan entities (no device_id, e.g. SmartIR) use entity_id as device_id
@@ -356,8 +364,12 @@ async def ws_add_ha_device(
     category: str = msg["category"]
     primary_id: str = msg["primary_entity_id"]
 
+    if primary_id in linked_entity_ids(entry.options):
+        connection.send_error(msg["id"], "primary_unavailable", f"Entity {primary_id} is already linked")
+        return
+
     try:
-        _, primary_sber, accepted_role_names = _validate_primary(msg, entity_reg)
+        _, primary_sber, accepted_role_names = _validate_primary(hass, msg, entity_reg)
         role_mapping = _resolve_role_mapping(
             list(msg.get("linked_entity_ids", [])),
             entity_reg,

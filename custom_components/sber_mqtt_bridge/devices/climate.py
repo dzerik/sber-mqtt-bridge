@@ -13,6 +13,7 @@ from .base_entity import (
     ROLE_TEMPERATURE,
     AttrSpec,
     BaseEntity,
+    CommandResult,
     _safe_clamped_int_parser,
     _safe_float_parser,
     _safe_int_parser,
@@ -386,10 +387,10 @@ class ClimateEntity(BaseEntity):
         self.current_state = False
         self.temperature = None
         self.target_temperature = None
-        self.fan_modes = []
-        self.swing_modes = []
-        self.swing_horizontal_modes = []
-        self.hvac_modes = []
+        self.fan_modes: list[str] = []
+        self.swing_modes: list[str] = []
+        self.swing_horizontal_modes: list[str] = []
+        self.hvac_modes: list[str] = []
         self.fan_mode = None
         self.swing_mode = None
         self.swing_horizontal_mode = None
@@ -839,7 +840,7 @@ class ClimateEntity(BaseEntity):
         return out
 
     @property
-    def _cmd_handlers(self) -> dict[str, Callable[[dict], list[dict]]]:
+    def _cmd_handlers(self) -> dict[str, Callable[[dict], list[CommandResult]]]:
         """Return dispatch map from Sber feature key to handler method."""
         return {
             SberFeature.ON_OFF: self._cmd_on_off,
@@ -852,7 +853,7 @@ class ClimateEntity(BaseEntity):
             SberFeature.HVAC_NIGHT_MODE: self._cmd_night_mode,
         }
 
-    def _cmd_on_off(self, value: dict) -> list[dict]:
+    def _cmd_on_off(self, value: dict) -> list[CommandResult]:
         """Handle ``on_off``: turn the appliance on / off in its own HA domain."""
         if value.get("type") != SberValueType.BOOL:
             return []
@@ -877,7 +878,7 @@ class ClimateEntity(BaseEntity):
             return None
         return temp
 
-    def _cmd_temp_set(self, value: dict) -> list[dict]:
+    def _cmd_temp_set(self, value: dict) -> list[CommandResult]:
         """Handle ``hvac_temp_set``: single target or heat_cool range shift.
 
         For heat_cool thermostats (target derived from a
@@ -914,7 +915,7 @@ class ClimateEntity(BaseEntity):
             ]
         return [self._build_service_call(domain, "set_temperature", self.entity_id, {"temperature": temp})]
 
-    def _cmd_air_flow_power(self, value: dict) -> list[dict]:
+    def _cmd_air_flow_power(self, value: dict) -> list[CommandResult]:
         """Handle fan speed: prefer ``set_fan_mode``, fall back to presets."""
         sber_mode = value.get("enum_value")
         if not sber_mode:
@@ -945,7 +946,7 @@ class ClimateEntity(BaseEntity):
             return _match_ha_mode(self._preset_modes, "sleep")
         return None
 
-    def _cmd_air_flow_direction(self, value: dict) -> list[dict]:
+    def _cmd_air_flow_direction(self, value: dict) -> list[CommandResult]:
         """Handle ``hvac_air_flow_direction``: vertical swing first, horizontal fallback.
 
         Args:
@@ -979,7 +980,7 @@ class ClimateEntity(BaseEntity):
             return []
         return [self._build_service_call(domain, "set_swing_mode", self.entity_id, {"swing_mode": actual or ha_swing})]
 
-    def _cmd_work_mode(self, value: dict) -> list[dict]:
+    def _cmd_work_mode(self, value: dict) -> list[CommandResult]:
         """Handle ``hvac_work_mode``: prefer ``set_hvac_mode``, fall back to presets.
 
         A real HVAC mode is the stronger reading and is tried first: a
@@ -1009,7 +1010,7 @@ class ClimateEntity(BaseEntity):
             return [self._build_service_call(domain, "set_preset_mode", self.entity_id, {"preset_mode": actual_preset})]
         return []
 
-    def _cmd_thermostat_mode(self, value: dict) -> list[dict]:
+    def _cmd_thermostat_mode(self, value: dict) -> list[CommandResult]:
         """Handle ``hvac_thermostat_mode``: switch the HA hvac_mode."""
         sber_mode = value.get("enum_value")
         if not sber_mode:
@@ -1026,7 +1027,7 @@ class ClimateEntity(BaseEntity):
             )
         ]
 
-    def _cmd_humidity_set(self, value: dict) -> list[dict]:
+    def _cmd_humidity_set(self, value: dict) -> list[CommandResult]:
         humidity = _safe_clamped_int_parser(value.get("integer_value"), 0, 100)
         if humidity is None:
             return []
@@ -1034,7 +1035,7 @@ class ClimateEntity(BaseEntity):
             self._build_service_call(self.get_entity_domain(), "set_humidity", self.entity_id, {"humidity": humidity})
         ]
 
-    def _cmd_night_mode(self, value: dict) -> list[dict]:
+    def _cmd_night_mode(self, value: dict) -> list[CommandResult]:
         """Handle ``hvac_night_mode``: toggle sleep/night preset."""
         night_on = value.get("bool_value", False)
         presets = self._preset_modes or []

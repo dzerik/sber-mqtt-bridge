@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 
 from ..sber_constants import SberValueType
-from .base_entity import CommandResult
+from .base_entity import BaseEntity, CommandResult
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ def _percentage_to_sber_speed(percentage: int) -> str:
     return "low"
 
 
-class FanSpeedMixin:
+class FanSpeedMixin(BaseEntity):
     """Reusable Sber fan-speed helpers.
 
     Requires the host entity to expose:
@@ -77,6 +77,10 @@ class FanSpeedMixin:
     Hosts still declare their own ``_cmd_handlers`` map — the mixin only
     supplies the implementations so the two categories cannot drift.
     """
+
+    preset_mode: str | None
+    preset_modes: list[str]
+    percentage: int | None
 
     def _get_sber_speed(self) -> str | None:
         """Get current fan speed as Sber ENUM value.
@@ -122,7 +126,7 @@ class FanSpeedMixin:
             return []
         return self._cmd_fan_speed(value.get("enum_value"))
 
-    def _cmd_fan_speed(self, speed: str | None) -> list[dict]:
+    def _cmd_fan_speed(self, speed: str | None) -> list[CommandResult]:
         """Handle Sber fan speed ENUM → HA preset_mode or percentage."""
         if not speed:
             return []

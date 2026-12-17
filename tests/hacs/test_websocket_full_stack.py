@@ -53,10 +53,12 @@ from unittest.mock import patch
 import aiomqtt
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import label_registry as lr
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
@@ -184,6 +186,7 @@ def _register_devices(hass: HomeAssistant) -> None:
         "test_devices",
         "pump-uid",
         suggested_object_id="pump",
+        original_name="Pump",
         config_entry=owner,
         device_id=pump_device.id,
     )
@@ -606,9 +609,130 @@ class TestStatusModule:
 class TestDevicesGroupedModule:
     """``devices_grouped.py`` — the add-device wizard."""
 
+    @pytest.mark.parametrize(
+        ("channels", "platform", "path"), [(3, "zha", "wizard"), (2, "zha", "by_domain"), (3, "mqtt", "add_all")]
+    )
+    async def test_multichannel_exports_independent_switches(
+        self,
+        hass: HomeAssistant,
+        admin: Any,
+        entry: MockConfigEntry,
+        transport: RecordingTransport,
+        channels: int,
+        platform: str,
+        path: str,
+    ) -> None:
+        """Exercise HA discovery, hot apply, the MQTT config and separate state vectors (#96)."""
+        owner = MockConfigEntry(domain=platform)
+        owner.add_to_hass(hass)
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=owner.entry_id,
+            identifiers={(platform, "tuya-96")},
+            name="Выключатель",
+            manufacturer="_TZ3000_09gto2zn",
+            model="TS0013",
+        )
+        ids = []
+        for n in range(1, channels + 1):
+            ent = er.async_get(hass).async_get_or_create(
+                "light",
+                platform,
+                f"channel_{n}",
+                suggested_object_id=f"tz3000_09gto2zn_ts0013_channel_{n}",
+                config_entry=owner,
+                device_id=device.id,
+                original_name=f"Клавиша {n}",
+                capabilities={"supported_color_modes": ["onoff"]},
+            )
+            ids.append(ent.entity_id)
+            hass.states.async_set(
+                ent.entity_id,
+                "on" if n == 2 else "off",
+                {"friendly_name": f"Клавиша {n}", "supported_color_modes": ["onoff"]},
+            )
+        await hass.async_block_till_done()
+        bridge = entry.runtime_data.bridge
+        if path == "wizard":
+            for i, eid in enumerate(ids):
+                result = await ok(admin, "list_devices_for_category", category="light")
+                card = next(g for g in result["devices"] if g["device_id"] == device.id)
+                offers = [card["primary"], *card["primary_alternatives"]]
+                assert {o["entity_id"] for o in offers} == set(ids[i:])
+                assert not card["already_exposed"]
+                added = await ok(
+                    admin,
+                    "add_ha_device",
+                    device_id=device.id,
+                    primary_entity_id=eid,
+                    category="light",
+                    name=f"Клавиша {i + 1}",
+                    room=f"Комната {i + 1}",
+                )
+                assert added["success"]
+                await hass.async_block_till_done()
+        else:
+            flow = hass.config_entries.options
+            fid = (await flow.async_init(entry.entry_id))["flow_id"]
+            await flow.async_configure(fid, {"action": "advanced"})
+            await flow.async_configure(fid, {"next_step_id": "select_entities_menu"})
+            preview = await flow.async_configure(fid, {"selection_mode": path})
+            if path == "by_domain":
+                preview = await flow.async_configure(fid, {"domains": ["light"]})
+            assert preview["step_id"] == "bulk_preview"
+            await flow.async_configure(fid, {"additions": ids})
+            await hass.async_block_till_done()
+        assert entry.runtime_data.bridge is bridge
+        assert set(entry.options[CONF_EXPOSED_ENTITIES]) == {LAMP, *ids}
+        transport.published.clear()
+        await ok(admin, "republish")
+        await hass.async_block_till_done()
+        configs = [json.loads(body) for topic, body in transport.published if topic == CONFIG_TOPIC]
+        final = [d for d in configs[-1]["devices"] if d["id"] in ids]
+        assert len(final) == channels
+        assert {d["id"] for d in final} == set(ids)
+        if path == "wizard":
+            actual = {d["id"]: (d["name"], d["room"]) for d in final}
+            assert actual == {eid: (f"Клавиша {n}", f"Комната {n}") for n, eid in enumerate(ids, 1)}
+        states = json.loads((await ok(admin, "raw_states"))["payload"])["devices"]
+        for n, eid in enumerate(ids, start=1):
+            values = {s["key"]: s["value"] for s in states[eid]["states"]}
+            assert values["on_off"]["bool_value"] is (n == 2)
+
+        calls = async_mock_service(hass, "light", "turn_on")
+        command = json.loads(_command_payload())["devices"][LAMP]
+        payload = json.dumps({"devices": {ids[-1]: command}})
+        await ok(admin, "inject_sber_message", topic="commands", payload=payload)
+        await hass.async_block_till_done()
+        assert [c.data["entity_id"] for c in calls] == [ids[-1]]
+
     async def test_list_categories_contains_light(self, admin: Any) -> None:
         result = await ok(admin, "list_categories")
         assert "light" in {category["id"] for category in result["categories"]}
+
+    async def test_child_keeps_identity_and_uses_parent_model(self, hass: HomeAssistant, admin: Any) -> None:
+        registry = dr.async_get(hass)
+        if not hasattr(registry, "async_get_or_create_child"):
+            pytest.skip("This HA release has no child devices")
+        owner = MockConfigEntry(domain="multi_output")
+        owner.add_to_hass(hass)
+        parent = registry.async_get_or_create(
+            config_entry_id=owner.entry_id, identifiers={("multi_output", "master")}, model="Strip", manufacturer="Acme"
+        )
+        child = registry.async_get_or_create_child(
+            config_entry_id=owner.entry_id,
+            identifiers={("multi_output", "port")},
+            parent_device_id=parent.id,
+            name="Port",
+        )
+        channel = er.async_get(hass).async_get_or_create(
+            "light", "multi_output", "child", config_entry=owner, device_id=child.id, suggested_object_id="port"
+        )
+        result = await ok(admin, "list_devices_for_category", category="light")
+        group = next(g for g in result["devices"] if g["primary"]["entity_id"] == channel.entity_id)
+        assert group["device_id"] == child.id
+        assert group["name"] == "Port"
+        assert group["model"] == "Strip"
+        assert group["manufacturer"] == "Acme"
 
     async def test_list_devices_for_category(self, admin: Any) -> None:
         result = await ok(admin, "list_devices_for_category", category="light")
@@ -633,9 +757,7 @@ class TestDevicesGroupedModule:
         result = await ok(
             admin,
             "add_ha_device",
-            device_id=next(
-                device.id for device in dr.async_get(hass).devices.values() if device.name == PUMP_DEVICE_NAME
-            ),
+            device_id=er.async_get(hass).async_get(PUMP).device_id,
             primary_entity_id=PUMP,
             category="relay",
             name="Насос",
@@ -922,6 +1044,445 @@ class TestHeatingWizard:
             (valves[1], 21.5),
             (valves[1], 22.5),
         ]
+
+
+async def _apply_rules(admin: Any, labels: list[str], **choices: Any) -> dict:
+    rules = {"labels": labels, "parents": False, "excluded": [], "keep": [], **choices}
+    preview = await ok(admin, "preview_label_rules", rules=rules)
+    return await ok(admin, "save_label_rules", rules=rules, revision=preview["revision"])
+
+
+async def _settle_labels(hass: HomeAssistant) -> None:
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+    await hass.async_block_till_done()
+
+
+class TestLabelExport:
+    """Exercise the opt-in rule lifecycle through actual HA registries and the panel API."""
+
+    async def test_only_automatic_channels_follow_last_label(self, hass, admin, entry):
+        reg = er.async_get(hass)
+        first = lr.async_get(hass).async_create("Bridge").label_id
+        second = lr.async_get(hass).async_create("Family").label_id
+        reg.async_update_entity(LAMP, labels={first})
+        reg.async_update_entity(PUMP, labels={first, second})
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        snapshot = await ok(admin, "preview_label_rules")
+        assert snapshot["rules"]["labels"] == []
+        assert snapshot["labels"][second] == "Family"
+        bridge = entry.runtime_data.bridge
+        result = await _apply_rules(admin, [first, second])
+        assert result["added"] == [PUMP]
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+        devices = {d["entity_id"]: d for d in (await ok(admin, "devices"))["devices"]}
+        assert devices[PUMP]["export_labels"] == ["Bridge", "Family"]
+        assert devices[LAMP]["manual"] is True
+        reg.async_update_entity(PUMP, labels=set())
+        reg.async_update_entity(PUMP, labels={second})
+        reg.async_update_entity(LAMP, labels=set())
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+        assert entry.runtime_data.bridge is bridge
+        reg.async_update_entity(PUMP, labels=set())
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        reg.async_update_entity(PUMP, labels={second})
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+        await _apply_rules(admin, [], keep=[PUMP])
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+        reg.async_update_entity(PUMP, labels=set())
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+
+    async def test_room_scope_preview_and_exclusions(self, hass, admin, entry):
+        tag = lr.async_get(hass).async_create("Publish").label_id
+        room = ar.async_get(hass).async_create("Utility", labels={tag})
+        device = er.async_get(hass).async_get(PUMP).device_id
+        dr.async_get(hass).async_update_device(device, area_id=room.id)
+        assert not (await _apply_rules(admin, [tag]))["added"]
+        rules = {"labels": [tag], "parents": True, "excluded": [], "keep": []}
+        plan = await ok(admin, "preview_label_rules", rules=rules)
+        assert plan["added"] == [PUMP]
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        ar.async_get(hass).async_update(room.id, labels=set())
+        rejected = await call(admin, "save_label_rules", rules=rules, revision=plan["revision"])
+        assert rejected["error"]["code"] == "selection_changed"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        await _apply_rules(admin, [tag], parents=True)
+        ar.async_get(hass).async_update(room.id, labels={tag})
+        await _settle_labels(hass)
+        assert PUMP in entry.options[CONF_EXPOSED_ENTITIES]
+        await ok(admin, "remove_entities", entity_ids=[PUMP])
+        dr.async_get(hass).async_update_device(device, labels={tag})
+        await _settle_labels(hass)
+        assert PUMP not in entry.options[CONF_EXPOSED_ENTITIES]
+        assert (await ok(admin, "preview_label_rules"))["rules"]["excluded"] == [PUMP]
+        await _apply_rules(admin, [tag], parents=True, excluded=[])
+        assert PUMP in entry.options[CONF_EXPOSED_ENTITIES]
+        await ok(admin, "clear_all")
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == []
+        assert (await ok(admin, "preview_label_rules"))["rules"]["labels"] == []
+
+    async def test_links_and_skipped_entities(self, hass, admin, entry):
+        reg = er.async_get(hass)
+        tag = lr.async_get(hass).async_create("Living room").label_id
+        device = reg.async_get(LAMP).device_id
+        humidity = reg.async_get_or_create(
+            "sensor", "test_devices", "humidity", device_id=device, original_device_class="humidity"
+        )
+        service = reg.async_get_or_create(
+            "switch", "test_devices", "service", device_id=device, entity_category=EntityCategory.CONFIG
+        )
+        unknown = reg.async_get_or_create("update", "test_devices", "update", device_id=device)
+        dr.async_get(hass).async_update_device(device, labels={tag})
+        result = await _apply_rules(admin, [tag], parents=True)
+        assert result["added"] == [LAMP_TEMP]
+        rows = {r["entity_id"]: r for r in result["rows"]}
+        assert rows[humidity.entity_id]["reason"] == "linked"
+        assert rows[service.entity_id]["reason"] == "config"
+        assert rows[unknown.entity_id]["reason"] == "unsupported"
+        assert entry.options[CONF_ENTITY_LINKS][LAMP_TEMP]["humidity"] == humidity.entity_id
+        await _apply_rules(admin, [tag], parents=True, excluded=[LAMP_TEMP, humidity.entity_id])
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert LAMP_TEMP not in entry.options[CONF_ENTITY_LINKS]
+
+    async def test_reconcile_on_reload_and_cancel_when_unloaded(self, hass, admin, entry):
+        tag = lr.async_get(hass).async_create("Sync").label_id
+        await _apply_rules(admin, [tag])
+        registry = er.async_get(hass)
+        registry.async_update_entity(PUMP, labels={tag})
+        await hass.async_block_till_done()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, PUMP]
+        lr.async_get(hass).async_delete(tag)
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert (await ok(admin, "preview_label_rules"))["rules"]["labels"] == []
+
+    async def test_publish_only_final_set_and_follow_rename(self, hass, admin, entry, transport):
+        reg = er.async_get(hass)
+        tag = lr.async_get(hass).async_create("Bridge").label_id
+        await _apply_rules(admin, [tag])
+        assert not transport.published
+        reg.async_update_entity(PUMP, labels={tag})
+        reg.async_update_entity(PUMP, labels=set())
+        reg.async_update_entity(PUMP, labels={tag})
+        await _settle_labels(hass)
+        _fire_entity_changes_publish(hass)
+        await hass.async_block_till_done()
+        configs = [json.loads(data) for topic, data in transport.published if topic == CONFIG_TOPIC]
+        assert len(configs) == 1
+        assert {item["id"] for item in configs[0]["devices"]} == {"root", LAMP, PUMP}
+        reg.async_update_entity(PUMP, new_entity_id="switch.water_pump")
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, "switch.water_pump"]
+        assert PUMP not in entry.runtime_data.bridge.cloud_known_entities
+
+    async def test_exclude_replacement_and_recheck_after_import(self, hass, admin, entry):
+        reg = er.async_get(hass)
+        tag = lr.async_get(hass).async_create("Bridge").label_id
+        reg.async_update_entity(PUMP, labels={tag})
+        await _apply_rules(admin, [tag])
+        reg.async_remove(PUMP)
+        hass.states.async_remove(PUMP)
+        replacement = reg.async_get_or_create("switch", "test_devices", "other-pump", suggested_object_id="pump")
+        assert replacement.entity_id == PUMP
+        reg.async_update_entity(PUMP, labels={tag})
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert (await ok(admin, "preview_label_rules"))["rules"]["excluded"] == [PUMP]
+        await ok(admin, "import", config={"exposed_entities": [PUMP]})
+        assert (await ok(admin, "preview_label_rules"))["rules"]["labels"] == []
+        reg.async_update_entity(PUMP, labels=set())
+        await _settle_labels(hass)
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [PUMP]
+
+    async def test_existing_links_are_reserved_and_no_stale_write_after_manual_edit(self, hass, admin, entry):
+        reg = er.async_get(hass)
+        tag = lr.async_get(hass).async_create("Manual").label_id
+        reg.async_update_entity(LAMP_TEMP, labels={tag})
+        reg.async_update_entity(PUMP, labels={tag})
+        rules = {"labels": [tag], "parents": False, "excluded": [], "keep": []}
+        plan = await ok(admin, "preview_label_rules", rules=rules)
+        await ok(admin, "set_entity_links", entity_id=LAMP, links={"temperature": LAMP_TEMP})
+        response = await call(admin, "save_label_rules", rules=rules, revision=plan["revision"])
+        assert response["error"]["code"] == "selection_changed"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        result = await _apply_rules(admin, [tag])
+        assert result["added"] == [PUMP]
+        assert entry.options[CONF_ENTITY_LINKS][LAMP] == {"temperature": LAMP_TEMP}
+        await _apply_rules(admin, [])
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert entry.options[CONF_ENTITY_LINKS][LAMP] == {"temperature": LAMP_TEMP}
+
+
+class TestPanelSelection:
+    """Preview and commit a selection through HA's real WebSocket dispatcher."""
+
+    async def test_labels_and_effective_areas_identify_each_new_channel(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        registry = er.async_get(hass)
+        device_id = registry.async_get(PUMP).device_id
+        labels = lr.async_get(hass)
+        home = labels.async_create("Whole house").label_id
+        accent = labels.async_create("Accent").label_id
+        rooms = ar.async_get(hass)
+        hall = rooms.async_create("Hall", labels={home})
+        kitchen = rooms.async_create("Kitchen", labels={accent})
+        dr.async_get(hass).async_update_device(device_id, area_id=hall.id, labels={home})
+        registry.async_update_entity(PUMP, area_id=kitchen.id, labels={home})
+        other = registry.async_get_or_create("switch", "test_devices", "other", device_id=device_id)
+        service = registry.async_get_or_create(
+            "switch", "test_devices", "service", device_id=device_id, entity_category=EntityCategory.CONFIG
+        )
+        result = await ok(admin, "list_selection")
+        rows = {row["entity_id"]: row for row in result["channels"]}
+        assert LAMP not in rows
+        assert result["labels"] == {home: "Whole house", accent: "Accent"}
+        assert rows[PUMP]["name"] == "Pump"
+        assert rows[PUMP]["entity_labels"] == [home]
+        assert rows[PUMP]["device_labels"] == [home]
+        assert rows[PUMP]["area_labels"] == [accent]
+        assert rows[PUMP]["area_id"] == kitchen.id
+        assert rows[PUMP]["area"] == "Kitchen"
+        assert rows[other.entity_id]["area_id"] == hall.id
+        assert rows[other.entity_id]["area_labels"] == [home]
+        assert rows[service.entity_id]["manual_reason"] == "config"
+        assert rows[LAMP_TEMP]["telemetry"] is True
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+
+    async def test_linked_humidity_is_not_a_new_channel_until_unlinked(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        """A bathroom probe can expose one reading through another and have a spare channel."""
+        registry = er.async_get(hass)
+        device_id = registry.async_get(LAMP_TEMP).device_id
+        bathroom = ar.async_get(hass).async_create("Bathroom")
+        dr.async_get(hass).async_update_device(device_id, area_id=bathroom.id)
+        humidity, other = [
+            registry.async_get_or_create(
+                "sensor",
+                "test_devices",
+                uid,
+                device_id=device_id,
+                suggested_object_id=uid,
+                original_device_class="humidity",
+            ).entity_id
+            for uid in ("humidity", "second_humidity")
+        ]
+        await ok(admin, "add_entities", entity_ids=[LAMP_TEMP])
+        await ok(admin, "set_entity_links", entity_id=LAMP_TEMP, links={"humidity": humidity})
+        await hass.async_block_till_done()
+        result = await ok(admin, "list_selection")
+        assert result["kept"] == 2
+        assert {r["entity_id"] for r in result["channels"] if r["area_id"] == bathroom.id} == {other}
+        assert entry.runtime_data.bridge.entity_links[LAMP_TEMP] == {"humidity": humidity}
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, LAMP_TEMP]
+
+        await ok(admin, "set_entity_links", entity_id=LAMP_TEMP, links={})
+        unlinked = await ok(admin, "list_selection")
+        assert {r["entity_id"] for r in unlinked["channels"] if r["area_id"] == bathroom.id} == {humidity, other}
+
+    async def test_new_link_invalidates_open_review_without_partial_export(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        rows = (await ok(admin, "list_selection"))["channels"]
+        selected = {row["entity_id"]: row["revision"] for row in rows}
+        assert set(selected) == {LAMP_TEMP, PUMP}
+        await ok(admin, "set_entity_links", entity_id=LAMP, links={"temperature": LAMP_TEMP})
+
+        result = await call(admin, "add_selection", selection=selected)
+        assert result["error"]["code"] == "selection_changed"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert entry.options[CONF_ENTITY_LINKS] == {LAMP: {"temperature": LAMP_TEMP}}
+
+    async def test_native_link_suggestions_include_secondary_battery_and_independent_meter_channels(
+        self, hass: HomeAssistant, admin: Any
+    ) -> None:
+        registry = er.async_get(hass)
+        probe_device = registry.async_get(LAMP_TEMP).device_id
+        pump_device = registry.async_get(PUMP).device_id
+        for name, kind, device_id in (
+            ("humidity", "humidity", probe_device),
+            ("battery", "battery", probe_device),
+            ("external_power", "power", probe_device),
+            ("pump_power", "power", pump_device),
+            ("pump_second_power", "power", pump_device),
+        ):
+            registry.async_get_or_create(
+                "sensor",
+                "test_devices",
+                name,
+                suggested_object_id=name,
+                device_id=device_id,
+                original_device_class=kind,
+                entity_category=EntityCategory.DIAGNOSTIC if kind == "battery" else None,
+            )
+        registry.async_get_or_create(
+            "switch", "test_devices", "pump_second", suggested_object_id="pump_second", device_id=pump_device
+        )
+        result = await ok(admin, "list_selection")
+        rows = {r["entity_id"]: r for r in result["channels"]}
+        assert rows[LAMP_TEMP]["link_slots"]["humidity"]["suggested"] == "sensor.humidity"
+        assert rows[LAMP_TEMP]["link_slots"]["battery"]["suggested"] == "sensor.battery"
+        assert result["companions"]["sensor.battery"]["role"] == "battery"
+        assert rows["switch.pump_second"]["link_slots"]["power"]["suggested"] == "sensor.pump_second_power"
+        power = rows[PUMP]["link_slots"]["power"]
+        assert set(power["native"]) == {"sensor.pump_power", "sensor.pump_second_power"}
+        assert not power["external"]
+        assert power["suggested"] is None
+        assert LAMP not in result["companions"]
+
+    async def test_bulk_links_round_trip_with_other_devices_and_preserve_existing_links(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        registry = er.async_get(hass)
+        pump = registry.async_get(PUMP).device_id
+        for name, kind in (("bath_humidity", "humidity"), ("watts", "power")):
+            registry.async_get_or_create(
+                "sensor", "test_devices", name, suggested_object_id=name, device_id=pump, original_device_class=kind
+            )
+        await ok(admin, "set_entity_links", entity_id=LAMP, links={"battery": "sensor.existing"})
+        await hass.async_block_till_done()
+        bridge = entry.runtime_data.bridge
+        result = await ok(admin, "list_selection")
+        rows = {r["entity_id"]: r for r in result["channels"]}
+        slot = rows[LAMP_TEMP]["link_slots"]["humidity"]
+        assert slot["external"]
+        assert not slot["suggested"]
+        selection = {eid: rows[eid]["revision"] for eid in [LAMP_TEMP, PUMP]}
+        links = {
+            owner: {sensor: result["companions"][sensor]["revision"]}
+            for owner, sensor in ((LAMP_TEMP, "sensor.bath_humidity"), (PUMP, "sensor.watts"))
+        }
+        added = await ok(admin, "add_selection", selection=selection, links=links)
+        assert added["added"] == [LAMP_TEMP, PUMP]
+        await hass.async_block_till_done()
+        assert entry.runtime_data.bridge is bridge
+        assert (
+            bridge.entity_links
+            == entry.options[CONF_ENTITY_LINKS]
+            == {
+                LAMP: {"battery": "sensor.existing"},
+                LAMP_TEMP: {"humidity": "sensor.bath_humidity"},
+                PUMP: {"power": "sensor.watts"},
+            }
+        )
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, LAMP_TEMP, PUMP]
+        second = await ok(admin, "add_selection", selection=selection, links=links)
+        assert second["added"] == []
+        remaining = await ok(admin, "list_selection")
+        assert "sensor.bath_humidity" not in {row["entity_id"] for row in remaining["channels"]}
+        assert "sensor.watts" not in remaining["companions"]
+
+    @pytest.mark.parametrize(
+        "conflict", ["occupied", "standalone", "disabled", "foreign_power", "same_role", "duplicate", "changed"]
+    )
+    async def test_invalid_bulk_links_do_not_partially_add_channels(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry, conflict: str
+    ) -> None:
+        registry = er.async_get(hass)
+        device_id = registry.async_get(LAMP_TEMP).device_id
+        for name, kind in (("h1", "humidity"), ("h2", "humidity"), ("power", "power"), ("t2", "temperature")):
+            registry.async_get_or_create(
+                "sensor",
+                "test_devices",
+                name,
+                suggested_object_id=name,
+                device_id=device_id,
+                original_device_class=kind,
+            )
+        data = await ok(admin, "list_selection")
+        primaries = {r["entity_id"]: r["revision"] for r in data["channels"]}
+        selection = {eid: primaries[eid] for eid in [PUMP, LAMP_TEMP]}
+        sensor = "sensor.h1"
+        links = {LAMP_TEMP: {sensor: data["companions"][sensor]["revision"]}}
+        if conflict == "occupied":
+            await ok(admin, "set_entity_links", entity_id=LAMP, links={"humidity": sensor})
+        elif conflict == "standalone":
+            selection[sensor] = primaries[sensor]
+        elif conflict == "disabled":
+            registry.async_update_entity(sensor, disabled_by=er.RegistryEntryDisabler.USER)
+        elif conflict == "foreign_power":
+            links[PUMP] = {"sensor.power": data["companions"]["sensor.power"]["revision"]}
+        elif conflict == "same_role":
+            links[LAMP_TEMP]["sensor.h2"] = data["companions"]["sensor.h2"]["revision"]
+        elif conflict == "duplicate":
+            selection["sensor.t2"] = primaries["sensor.t2"]
+            links["sensor.t2"] = links[LAMP_TEMP]
+        else:
+            links[LAMP_TEMP][sensor] = "0" * 64
+        before = dict(entry.options)
+        result = await call(admin, "add_selection", selection=selection, links=links)
+        assert result["error"]["code"] == "selection_changed"
+        assert dict(entry.options) == before
+
+    async def test_linked_reading_cannot_be_promoted_by_a_second_wizard(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        await ok(admin, "set_entity_links", entity_id=LAMP, links={"temperature": LAMP_TEMP})
+        groups = await ok(admin, "list_devices_for_category", category="sensor_temp")
+        group = next(d for d in groups["devices"] if d["primary"]["entity_id"] == LAMP_TEMP)
+        assert group["already_exposed"]
+        assert group["primary"]["already_exposed"]
+
+        stale = await call(
+            admin, "add_ha_device", primary_entity_id=LAMP_TEMP, device_id=group["device_id"], category="sensor_temp"
+        )
+        assert stale["error"]["code"] == "primary_unavailable"
+        legacy = await call(admin, "add_entities", entity_ids=[LAMP_TEMP, PUMP])
+        assert legacy["error"]["code"] == "primary_unavailable"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+        assert entry.options[CONF_ENTITY_LINKS] == {LAMP: {"temperature": LAMP_TEMP}}
+
+    async def test_confirmation_merges_with_live_export_without_reloading(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        bridge = entry.runtime_data.bridge
+        snapshot = await ok(admin, "list_selection")
+        changes = {row["entity_id"]: row["revision"] for row in snapshot["channels"]}
+        await ok(admin, "add_entities", entity_ids=[LAMP_TEMP])
+        assert await ok(admin, "add_selection", selection=changes) == {"added": [PUMP], "total": 3}
+        await hass.async_block_till_done()
+        assert entry.runtime_data.bridge is bridge
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, LAMP_TEMP, PUMP]
+        assert set(bridge.entities) == {LAMP, PUMP, LAMP_TEMP}
+        assert await ok(admin, "add_selection", selection=changes) == {"added": [], "total": 3}
+
+    @pytest.mark.parametrize("change", ["device_label", "replacement", "disabled", "room"])
+    async def test_one_stale_channel_blocks_whole_submission(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry, change: str
+    ) -> None:
+        registry = er.async_get(hass)
+        device_id = registry.async_get(PUMP).device_id
+        selection = {row["entity_id"]: row["revision"] for row in (await ok(admin, "list_selection"))["channels"]}
+        assert set(selection) == {PUMP, LAMP_TEMP}
+        if change == "device_label":
+            dr.async_get(hass).async_update_device(device_id, labels={"changed"})
+        elif change == "replacement":
+            registry.async_remove(PUMP)
+            hass.states.async_remove(PUMP)
+            registry.async_get_or_create(
+                "switch", "test_devices", "new", device_id=device_id, suggested_object_id="pump"
+            )
+            assert registry.async_get(PUMP).unique_id == "new"
+        elif change == "room":
+            registry.async_update_entity(PUMP, area_id=ar.async_get(hass).async_create("Kitchen").id)
+        else:
+            registry.async_update_entity(PUMP, disabled_by=er.RegistryEntryDisabler.USER)
+
+        result = await call(admin, "add_selection", selection=selection)
+        assert result["error"]["code"] == "selection_changed"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
 
 
 class TestEntitiesModule:
@@ -1470,6 +2031,8 @@ INVALID_PAYLOADS: list[tuple[str, dict[str, Any], str]] = [
     ("device_detail", {}, "missing required entity_id"),
     ("device_detail", {"entity_id": "not an entity id"}, "malformed entity_id"),
     ("list_categories", {"group": "lighting"}, "extra key"),
+    ("add_selection", {"selection": {}}, "empty selection"),
+    ("add_selection", {"selection": {PUMP: "bad"}}, "invalid revision"),
     ("list_devices_for_category", {}, "missing required category"),
     ("list_devices_for_category", {"category": "no_such_category"}, "category outside vol.In"),
     ("add_ha_device", {"device_id": "dev", "primary_entity_id": PUMP}, "missing required category"),
@@ -1573,6 +2136,8 @@ VALID_PAYLOADS: dict[str, dict[str, Any]] = {
     "add_ha_device": {"device_id": "dev", "primary_entity_id": PUMP, "category": "relay"},
     "suggest_links": {"entity_id": LAMP},
     "add_entities": {"entity_ids": [PUMP]},
+    "add_selection": {"selection": {PUMP: "0" * 64}},
+    "save_label_rules": {"rules": {"labels": [], "parents": False, "excluded": [], "keep": []}, "revision": "0" * 64},
     "remove_entities": {"entity_ids": [LAMP]},
     "set_override": {"entity_id": LAMP, "category": "led_strip"},
     "update_gate_options": {"entity_id": LAMP, "invert_contact": True},
@@ -1865,7 +2430,7 @@ class TestSystemHealth:
         from custom_components.sber_mqtt_bridge.system_health import system_health_info
 
         keys = set(await system_health_info(hass))
-        base = Path(__file__).resolve().parents[2] / "custom_components" / "sber_mqtt_bridge"
+        base = Path(__file__).parents[2] / "custom_components" / "sber_mqtt_bridge"
         for name in ("strings.json", "translations/en.json", "translations/ru.json"):
             labels = json.loads((base / name).read_text(encoding="utf-8"))["system_health"]["info"]
             assert keys == set(labels), name
@@ -2110,10 +2675,10 @@ class TestDiagnosticEntities:
     async def test_own_entities_are_never_offered_for_export(
         self, hass: HomeAssistant, entry: MockConfigEntry, admin: Any
     ) -> None:
-        from custom_components.sber_mqtt_bridge.config_flow import _get_entities_by_domains
+        from custom_components.sber_mqtt_bridge.entity_selection import SelectionCatalog
 
         own = set(self._own_entity_ids(hass, entry).values())
-        assert not own & set(_get_entities_by_domains(hass, ["binary_sensor", "sensor"]))
+        assert not own & set(SelectionCatalog(hass, set()).bulk(["binary_sensor", "sensor"]).additions)
         for category in ("sensor_temp", "relay"):
             result = await ok(admin, "list_devices_for_category", category=category)
             offered = {d["primary"]["entity_id"] for d in result["devices"]}
@@ -2564,9 +3129,7 @@ class TestPanelChangesKeepTheMqttSession:
         await ok(
             admin,
             "add_ha_device",
-            device_id=next(
-                device.id for device in dr.async_get(hass).devices.values() if device.name == PUMP_DEVICE_NAME
-            ),
+            device_id=er.async_get(hass).async_get(PUMP).device_id,
             primary_entity_id=PUMP,
             category="relay",
             name="Насос",
@@ -2589,9 +3152,7 @@ class TestPanelChangesKeepTheMqttSession:
         await ok(
             admin,
             "add_ha_device",
-            device_id=next(
-                device.id for device in dr.async_get(hass).devices.values() if device.name == LAMP_DEVICE_NAME
-            ),
+            device_id=er.async_get(hass).async_get(LAMP).device_id,
             primary_entity_id=LAMP,
             category="light",
             name="Мастер",

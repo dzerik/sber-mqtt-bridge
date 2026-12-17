@@ -949,6 +949,7 @@ class TestConfigPublish:
         bridge, _ = await _make_gate_bridge(hass, contact_state="off")
 
         await bridge._publish_config()
+        bridge._ack_audit.cancel()
 
         configs = _config_payloads(bridge)
         assert len(configs) == 1

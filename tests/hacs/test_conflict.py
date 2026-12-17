@@ -86,7 +86,7 @@ async def test_other_account_issue_is_a_warning(hass: HomeAssistant) -> None:
     unsub()
 
 
-async def test_translations_exist_for_both_issues() -> None:
+def test_translations_exist_for_both_issues() -> None:
     import json
     from pathlib import Path
 

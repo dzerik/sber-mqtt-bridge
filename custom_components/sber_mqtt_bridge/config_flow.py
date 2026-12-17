@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
@@ -23,8 +24,8 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.selector import (
-    EntityFilterSelectorConfig,
     EntitySelector,
     EntitySelectorConfig,
     SelectOptionDict,
@@ -38,6 +39,7 @@ from .const import (
     CONF_CONFIG_SETTLE_DELAY,
     CONF_ENTITY_TYPE_OVERRIDES,
     CONF_EXPOSED_ENTITIES,
+    CONF_LABEL_RULES,
     CONF_SBER_BROKER,
     CONF_SBER_LOGIN,
     CONF_SBER_PASSWORD,
@@ -51,6 +53,8 @@ from .const import (
     SBER_PORT_DEFAULT,
     SETTINGS_DEFAULTS,
 )
+from .entity_selection import DOMAIN_PRIORITY, SelectionCatalog
+from .label_rules import manual_selection
 from .mqtt_errors import ERROR_CANNOT_CONNECT, ERROR_INVALID_AUTH, connection_error_key
 from .sber_entity_map import (
     SUPPORTED_DOMAINS,
@@ -174,94 +178,6 @@ async def _validate_sber_connection(
         return None
 
 
-# Domain priority for deduplication: when multiple entities share one
-# device_id, keep the one with the richest Sber mapping.
-#
-# Three bands, so the ordering survives future insertions:
-#   100..70 — purpose-built controllable devices (a dedicated Sber category)
-#    40..30 — generic on/off control (relay / scenario button)
-#    20..18 — read-only telemetry (never wins over anything controllable)
-#
-# It cannot be derived from ``CategorySpec.preferred_rank``: that rank only
-# breaks ties *inside* one domain (``hvac_radiator`` 3 vs ``hvac_ac`` 6) and
-# is not calibrated across domains — ``intercom`` is rank 30 like
-# ``sensor_temp``, yet a lock must beat a battery sensor.  Completeness
-# w.r.t. SUPPORTED_DOMAINS is enforced by
-# tests/hacs/test_config_flow_options.py.
-DOMAIN_PRIORITY: dict[str, int] = {
-    "light": 100,
-    "cover": 95,
-    "climate": 90,
-    "water_heater": 85,
-    "humidifier": 80,
-    "vacuum": 78,
-    "media_player": 76,
-    "fan": 74,
-    "valve": 72,
-    "lock": 70,
-    "switch": 40,
-    "script": 32,
-    "button": 30,
-    "input_boolean": 30,
-    "input_button": 30,
-    "scene": 30,
-    "event": 30,
-    "binary_sensor": 20,
-    "sensor": 18,
-}
-
-
-def _get_entities_by_domains(hass: HomeAssistant, domains: list[str]) -> list[str]:
-    """Return entity IDs matching the given domains, deduplicated by device.
-
-    When multiple entities share the same ``device_id`` (e.g. a Zigbee device
-    that exposes both ``light.kitchen`` and ``switch.kitchen``), only the
-    entity with the richest Sber mapping is kept (light > switch).
-    Entities without a ``device_id`` are always included.
-
-    Args:
-        hass: Home Assistant instance.
-        domains: List of HA domains to filter.
-
-    Returns:
-        Sorted list of deduplicated entity IDs.
-    """
-    entity_reg = er.async_get(hass)
-
-    # Collect candidates grouped by device_id
-    # device_id -> (priority, entity_id)
-    device_best: dict[str, tuple[int, str]] = {}
-    no_device: list[str] = []
-
-    for entry in entity_reg.entities.values():
-        if entry.disabled_by is not None or entry.platform == DOMAIN:
-            continue
-        domain = entry.entity_id.split(".", 1)[0]
-        if domain not in domains:
-            continue
-
-        if entry.device_id is None:
-            no_device.append(entry.entity_id)
-            continue
-
-        priority = DOMAIN_PRIORITY.get(domain, 0)
-        existing = device_best.get(entry.device_id)
-        if existing is None or priority > existing[0]:
-            if existing is not None:
-                _LOGGER.debug(
-                    "Device %s: %s (priority %d) replaces %s (priority %d)",
-                    entry.device_id,
-                    entry.entity_id,
-                    priority,
-                    existing[1],
-                    existing[0],
-                )
-            device_best[entry.device_id] = (priority, entry.entity_id)
-
-    result = no_device + [eid for _, eid in device_best.values()]
-    return sorted(result)
-
-
 def _category_options(current: str) -> list[SelectOptionDict]:
     """Build the category dropdown options for one entity's override selector.
 
@@ -284,32 +200,6 @@ def _category_options(current: str) -> list[SelectOptionDict]:
     options = [SelectOptionDict(value="auto", label="Auto (detect from domain)")]
     options.extend(SelectOptionDict(value=cat, label=category_label(cat)) for cat in categories)
     return options
-
-
-def _get_entities_by_labels(hass: HomeAssistant, labels: list[str]) -> list[str]:
-    """Return entity IDs that have any of the specified labels.
-
-    Args:
-        hass: Home Assistant instance.
-        labels: List of label IDs to match.
-
-    Returns:
-        Sorted list of matching entity IDs.
-    """
-    entity_reg = er.async_get(hass)
-    label_set = set(labels)
-    result: list[str] = []
-
-    for entry in entity_reg.entities.values():
-        if entry.disabled_by is not None or entry.platform == DOMAIN:
-            continue
-        domain = entry.entity_id.split(".", 1)[0]
-        if domain not in SUPPORTED_DOMAINS:
-            continue
-        if label_set & set(entry.labels):
-            result.append(entry.entity_id)
-
-    return sorted(result)
 
 
 class SberMqttBridgeConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -419,6 +309,8 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
     only happens for what really needs it — see :meth:`_async_apply_live`.
     """
 
+    _bulk_preview: dict[str, str]
+
     def _async_save_options(self, **updates: Any) -> ConfigFlowResult:
         """Create the options entry, preserving every unrelated options key.
 
@@ -434,6 +326,14 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
             The finished flow result.
         """
         new_options = {**self.config_entry.options, **updates}
+        if CONF_EXPOSED_ENTITIES in updates:
+            selected = updates[CONF_EXPOSED_ENTITIES]
+            if selected:
+                manual_selection(
+                    new_options, set(self.config_entry.options.get(CONF_EXPOSED_ENTITIES, [])) - set(selected)
+                )
+            else:
+                new_options.pop(CONF_LABEL_RULES, None)
         self._async_apply_live(new_options)
         return self.async_create_entry(data=new_options)
 
@@ -750,9 +650,7 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
                 _LOGGER.info("Clearing all exposed entities")
                 return self._async_save_options(**{CONF_EXPOSED_ENTITIES: []})
             if mode == "add_all":
-                all_ids = _get_entities_by_domains(self.hass, SUPPORTED_DOMAINS)
-                _LOGGER.info("Adding all %d supported entities", len(all_ids))
-                return self._async_save_options(**{CONF_EXPOSED_ENTITIES: all_ids})
+                return await self._review(SUPPORTED_DOMAINS)
             if mode == "by_domain":
                 return await self.async_step_select_domains()
             if mode == "by_label":
@@ -765,13 +663,8 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
                 {
                     vol.Required("selection_mode", default="manual"): SelectSelector(
                         SelectSelectorConfig(
-                            options=[
-                                SelectOptionDict(value="manual", label="Select entities manually"),
-                                SelectOptionDict(value="by_domain", label="Add all entities by domain"),
-                                SelectOptionDict(value="by_label", label="Add entities by label"),
-                                SelectOptionDict(value="add_all", label="Add ALL supported entities"),
-                                SelectOptionDict(value="clear_all", label="Remove ALL entities"),
-                            ],
+                            options=["manual", "by_domain", "by_label", "add_all", "clear_all"],
+                            translation_key="selection_mode",
                             mode=SelectSelectorMode.LIST,
                         )
                     ),
@@ -781,20 +674,23 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_select_entities(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Manual entity selection step."""
+        catalog = self._catalog()
         if user_input is not None:
-            return self._async_save_options(**{CONF_EXPOSED_ENTITIES: user_input.get(CONF_EXPOSED_ENTITIES, [])})
+            selected = user_input.get(CONF_EXPOSED_ENTITIES, [])
+            if catalog.linked_ids.isdisjoint(selected):
+                return self._async_save_options(**{CONF_EXPOSED_ENTITIES: selected})
 
         return self.async_show_form(
             step_id="select_entities",
+            errors={"base": "selection_changed"} if user_input is not None else {},
             data_schema=self.add_suggested_values_to_schema(
                 vol.Schema(
                     {
                         vol.Optional(CONF_EXPOSED_ENTITIES): EntitySelector(
                             EntitySelectorConfig(
                                 multiple=True,
-                                filter=EntityFilterSelectorConfig(
-                                    domain=SUPPORTED_DOMAINS,
-                                ),
+                                exclude_entities=catalog.excluded_ids,
+                                filter={"domain": SUPPORTED_DOMAINS},
                             )
                         ),
                     }
@@ -804,121 +700,90 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
         )
 
     async def async_step_select_domains(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Domain-based entity selection step."""
+        """Choose HA domains, then review only the additions."""
         if user_input is not None:
-            selected_domains = user_input.get("domains", [])
-            if selected_domains:
-                domain_ids = _get_entities_by_domains(self.hass, selected_domains)
-                # Merge with existing entities (keep manual selections)
-                existing = list(self.config_entry.options.get(CONF_EXPOSED_ENTITIES, []))
-                merged = sorted(set(existing) | set(domain_ids))
-                _LOGGER.info(
-                    "Adding %d entities from domains %s (total: %d)",
-                    len(domain_ids),
-                    selected_domains,
-                    len(merged),
-                )
-                return self._async_save_options(**{CONF_EXPOSED_ENTITIES: merged})
+            if domains := user_input.get("domains"):
+                return await self._review(domains)
             return self.async_create_entry(data=self.config_entry.options)
 
-        # Build domain options with entity counts
-        domain_options = []
-        entity_reg = er.async_get(self.hass)
-        domain_counts: dict[str, int] = {}
-        for entry in entity_reg.entities.values():
-            # The bridge's own diagnostic entities are never exported to Sber.
-            if entry.disabled_by is not None or entry.platform == DOMAIN:
-                continue
-            d = entry.entity_id.split(".", 1)[0]
-            if d in SUPPORTED_DOMAINS:
-                domain_counts[d] = domain_counts.get(d, 0) + 1
-
-        for domain in SUPPORTED_DOMAINS:
-            count = domain_counts.get(domain, 0)
-            if count > 0:
-                label = DOMAIN_LABELS.get(domain, domain)
-                domain_options.append(SelectOptionDict(value=domain, label=f"{label} ({count})"))
-
-        return self.async_show_form(
-            step_id="select_domains",
-            data_schema=vol.Schema(
-                {
-                    vol.Required("domains"): SelectSelector(
-                        SelectSelectorConfig(
-                            options=domain_options,
-                            multiple=True,
-                            mode=SelectSelectorMode.LIST,
-                        )
-                    ),
-                }
-            ),
-        )
-
-    # ── Label-based Filtering ──
+        counts = Counter(entry.domain for entry in self._catalog().selectable())
+        options = [
+            SelectOptionDict(value=domain, label=f"{DOMAIN_LABELS[domain]} ({counts[domain]})")
+            for domain in sorted(counts, key=lambda d: -DOMAIN_PRIORITY[d])
+        ]
+        return self._show_choices("select_domains", "domains", options)
 
     async def async_step_select_labels(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Label-based entity selection step."""
+        """Offer HA label names, matching by their stable IDs."""
         if user_input is not None:
-            selected_labels = user_input.get("labels", [])
-            if selected_labels:
-                label_ids = _get_entities_by_labels(self.hass, selected_labels)
-                existing = list(self.config_entry.options.get(CONF_EXPOSED_ENTITIES, []))
-                merged = sorted(set(existing) | set(label_ids))
-                _LOGGER.info(
-                    "Adding %d entities with labels %s (total: %d)",
-                    len(label_ids),
-                    selected_labels,
-                    len(merged),
-                )
-                return self._async_save_options(**{CONF_EXPOSED_ENTITIES: merged})
+            if labels := user_input.get("labels"):
+                return await self._review(SUPPORTED_DOMAINS, labels)
             return self.async_create_entry(data=self.config_entry.options)
 
-        # Collect all labels from supported entities
-        entity_reg = er.async_get(self.hass)
-        all_labels: set[str] = set()
-        for entry in entity_reg.entities.values():
-            # The bridge's own diagnostic entities are never exported to Sber.
-            if entry.disabled_by is not None or entry.platform == DOMAIN:
-                continue
-            domain = entry.entity_id.split(".", 1)[0]
-            if domain in SUPPORTED_DOMAINS and hasattr(entry, "labels"):
-                all_labels.update(entry.labels)
+        registry = lr.async_get(self.hass)
+        label_ids = {label for entry in self._catalog().selectable() for label in entry.labels}
+        options = [
+            SelectOptionDict(value=key, label=label.name if (label := registry.async_get_label(key)) else key)
+            for key in sorted(label_ids)
+        ]
+        return self._show_choices("select_labels", "labels", options)
 
-        if not all_labels:
-            # No labels found — go back with a message
-            return self.async_show_form(
-                step_id="select_labels",
-                data_schema=vol.Schema(
-                    {
-                        vol.Optional("labels"): SelectSelector(
-                            SelectSelectorConfig(
-                                options=[],
-                                multiple=True,
-                                mode=SelectSelectorMode.LIST,
-                            )
-                        ),
-                    }
-                ),
-            )
+    def _catalog(self) -> SelectionCatalog:
+        return SelectionCatalog.from_options(self.hass, self.config_entry.options)
 
-        label_options = [SelectOptionDict(value=label, label=label) for label in sorted(all_labels)]
+    def _show_choices(self, step: str, field: str, options: list[SelectOptionDict]) -> ConfigFlowResult:
+        selector = SelectSelector(SelectSelectorConfig(options=options, multiple=True, mode=SelectSelectorMode.LIST))
+        return self.async_show_form(step_id=step, data_schema=vol.Schema({vol.Optional(field): selector}))
 
+    async def _review(self, domains: list[str], labels: list[str] | None = None) -> ConfigFlowResult:
+        self._bulk_domains = domains
+        self._bulk_labels = labels
+        return await self.async_step_bulk_preview()
+
+    async def async_step_bulk_preview(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Review new channels without replacing earlier or concurrent choices.
+
+        Args:
+            user_input: Checked entity IDs. An empty selection makes no changes.
+        """
+        catalog = self._catalog()
+        plan = catalog.bulk(self._bulk_domains, self._bulk_labels)
+        identities = {eid: item.id for eid, item in plan.additions.items()}
+        errors: dict[str, str] = {}
+        selected = list(identities)
+        if user_input is not None:
+            requested = set(user_input.get("additions", [])) - catalog.exposed
+            selected = [
+                eid for eid in identities if eid in requested and self._bulk_preview.get(eid) == identities[eid]
+            ]
+            if len(selected) == len(requested):
+                if not selected:
+                    return self.async_create_entry(data=self.config_entry.options)
+                return self._async_save_options(**{CONF_EXPOSED_ENTITIES: sorted(catalog.exposed.union(selected))})
+            errors["base"] = "selection_changed"
+
+        self._bulk_preview = identities
+        options = []
+        for eid, entry in plan.additions.items():
+            state = self.hass.states.get(eid)
+            name = entry.name or (state.name if state else None) or entry.original_name
+            options.append(SelectOptionDict(value=eid, label=f"{name} · {eid}" if name and name != eid else eid))
+        selector = SelectSelector(SelectSelectorConfig(options=options, multiple=True, mode=SelectSelectorMode.LIST))
+        skip = plan.skipped
         return self.async_show_form(
-            step_id="select_labels",
-            data_schema=vol.Schema(
-                {
-                    vol.Required("labels"): SelectSelector(
-                        SelectSelectorConfig(
-                            options=label_options,
-                            multiple=True,
-                            mode=SelectSelectorMode.LIST,
-                        )
-                    ),
-                }
+            step_id="bulk_preview",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema({vol.Optional("additions"): selector}), {"additions": selected}
             ),
+            description_placeholders={
+                "kept": str(len(catalog.exposed)),
+                "new": str(len(identities)),
+                "service": str(skip["config"] + skip["diagnostic"] + skip["hidden"]),
+                "represented": str(skip["represented"]),
+                "other": str(skip["telemetry"] + skip["unsupported"]),
+            },
+            errors=errors,
         )
-
-    # ── Entity Type Overrides ──
 
     async def async_step_type_overrides(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Entity type override selection step.

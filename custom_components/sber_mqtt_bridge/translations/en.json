@@ -357,20 +357,121 @@
         "silent_rejection_alerts": "Show silent-rejection repair tile"
       }
     },
+    "rules": {
+      "title": "Auto-export",
+      "beta": "Beta",
+      "active": "Active labels · {count}",
+      "once": "Add once",
+      "intro": "Automatically add channels with any selected label and their matching sensors. Removing the last matching label removes automatic channels from Sber. Manual choices stay.",
+      "check": "Review",
+      "save": "Save rules",
+      "disable": "Disable auto-export",
+      "empty": "Create a label in Home Assistant and refresh the list.",
+      "choose": "Choose labels",
+      "confirm": "Review changes",
+      "unchanged": "No matching channels yet. The rule will also apply to new devices.",
+      "summary": "Adding {added} · Removing {removed} · Total {total}",
+      "saved": "Rules saved. Added {added}, removed {removed}.",
+      "pin": "Keep manually",
+      "exclude": "Exclude",
+      "manual": "Manual",
+      "automatic": "By label",
+      "excluded": "Excluded",
+      "removed": "Remove from Sber",
+      "added": "Add to Sber",
+      "linked": "Linked sensor",
+      "config": "Configuration channel",
+      "diagnostic": "Diagnostic channel",
+      "disabled": "Disabled or unavailable for export",
+      "hidden": "Hidden in HA",
+      "represented": "Already represented by another channel",
+      "unsupported": "Unsupported type",
+      "missing": "Waiting for HA registry",
+      "required": "Needs a manual sensor selection",
+      "replaced": "Channel replaced in HA. Review the exclusion.",
+      "matches": "Channels and exceptions",
+      "keep_hint": "Keep channels manually if they should stay without labels.",
+      "tags": "Selected labels",
+      "none": "No rules. Manual devices will be kept."
+    },
+    "selection": {
+      "method": "Add by",
+      "category": "Sber type",
+      "labels": "Labels",
+      "areas": "Areas",
+      "domains": "HA type",
+      "all": "All",
+      "label_hint": "Choose one or more labels. A match with any label is enough.",
+      "area_hint": "Choose HA areas. Channels without their own area use the device area.",
+      "domain_hint": "Choose Home Assistant entity types. Each channel gets its own Sber category.",
+      "include_parents": "Include device and area labels",
+      "no_area": "No area",
+      "no_labels": "No new channels have labels. Assign a label in HA and refresh this list.",
+      "filter_sources": "Search this list",
+      "filter_rows": "Find a channel or device",
+      "empty": "There are no new channels to add.",
+      "no_match": "No matches. Try another search.",
+      "refresh": "Refresh list",
+      "stale": "HA data has changed. Refresh the list and review your selection again.",
+      "error": "Request failed. {reason}",
+      "source_entity": "Entity",
+      "source_device": "Device",
+      "source_area": "Area",
+      "pick": "Choose channels",
+      "confirm": "Review selected channels",
+      "kept": "Already exported entries ({count}) will be kept.",
+      "once": "This is a one-time addition. Label changes in HA will not change the Sber device list.",
+      "show_manual": "Show secondary and linked channels ({count})",
+      "recommended": "Select recommended",
+      "clear": "Clear selection",
+      "check": "Review ({count})",
+      "matched": "Matching channels ({count})",
+      "secondary_sensor": "Sensor on a device with its own controls",
+      "completed": "Added {count} devices",
+      "already": "These channels are already exported",
+      "unconfirmed": "Selection saved. Refresh if the new devices are not listed yet.",
+      "hidden_only": "Only secondary channels are available. Show them to pick individual channels.",
+      "domain_light": "Lights",
+      "domain_switch": "Switches and relays",
+      "domain_cover": "Covers and gates",
+      "domain_climate": "Climate",
+      "domain_sensor": "Sensors",
+      "domain_binary_sensor": "Binary sensors",
+      "domain_fan": "Fans",
+      "domain_humidifier": "Humidifiers",
+      "domain_valve": "Valves",
+      "domain_input_boolean": "Toggle helpers",
+      "domain_input_button": "Button helpers",
+      "domain_scene": "Scenes",
+      "domain_event": "Events",
+      "domain_script": "Scripts",
+      "domain_button": "Buttons",
+      "domain_media_player": "Media players",
+      "domain_vacuum": "Vacuum cleaners",
+      "domain_water_heater": "Water heaters",
+      "domain_lock": "Locks",
+      "linked": "Linked sensors ({count})",
+      "included": "Included in {name}. Check to export separately.",
+      "unlinked": "Do not link",
+      "taken": "already selected",
+      "needs_link": "Choose a required sensor",
+      "review_links": "Linked sensors ({count}) will be included in the selected devices.",
+      "link_hint": "Change a sensor or select “Do not link”. Readings from other devices are opt-in.",
+      "link_missing": "No compatible reading"
+    },
     "wizard": {
       "title": "Add Device",
       "categories_failed": "Failed to load categories: {reason}",
       "devices_failed": "Failed to load devices: {reason}",
       "empty_name": "Empty name — Sber may reject the device",
       "search": "Search devices",
-      "search_placeholder": "Search by name, manufacturer, model, area…",
-      "adding": "Adding:",
-      "device_count": "{count} device(s)",
+      "search_placeholder": "Device, channel, entity ID, model or area…",
+      "adding": "Devices to add",
+      "device_count": "{count}",
       "name": "Name",
       "name_voice": "Device name (for Salut voice)",
       "name_example": "e.g. Лампа кухня",
       "name_hint": "Will be spoken by Salut assistant",
-      "device_id": "Device ID",
       "room": "Room (optional)",
       "room_short": "Room",
       "room_example": "e.g. Кухня",
@@ -387,7 +488,6 @@
       "not_usable": "Not usable",
       "summary_category": "Sber category:",
       "summary_linked": "Linked sensors:",
-      "slug_hint": "Transliterated slug for the Sber protocol",
       "energy_sensors": "Energy monitoring",
       "energy_hint": "Sber shows power, voltage and current for this device. The ticked readings will be sent — untick one to leave it out.",
       "energy_none": "No power, voltage or current sensor was found next to this device, so Sber will show no energy readings. Link one later from the device row.",
@@ -395,7 +495,28 @@
       "energy_unlinked": "These readings were found, but none is ticked: tick the ones Sber should show.",
       "energy_missing": "Not found: {roles}. Sber will show no such reading.",
       "summary_energy": "Energy monitoring:",
-      "summary_energy_none": "none selected"
+      "summary_energy_none": "none selected",
+      "show_manual": "Show service and hidden entities",
+      "channels": "Channels: {count}",
+      "manual_only": "Manual only",
+      "selected_channels": "Selected {selected} of {total}",
+      "select_channels": "Select all channels",
+      "clear_channels": "Clear selection",
+      "reason_config": "Device setting",
+      "reason_diagnostic": "Diagnostic entity",
+      "reason_hidden": "Hidden in Home Assistant",
+      "reason_represented": "Another entity controls the same output",
+      "already_added": "Already added",
+      "retry_count": "Retry ({count})",
+      "add_count": "Add devices ({count})",
+      "next": "Next",
+      "summary_device": "HA device",
+      "added_count": "Already added: {count}",
+      "shared_links": "shared sensors will be linked to the first channel added",
+      "failed": "Could not add device. {reason}",
+      "partial_failure": "Added {added} of {total}. Retry will send only the failed devices ({failed}).",
+      "all_failed": "Nothing was added. Devices with errors: {failed}.",
+      "channel_unavailable": "The channel is no longer available. Reopen the wizard and check the device in Home Assistant."
     },
     "devtools": {
       "config_sent": "Config sent to Sber",
@@ -608,7 +729,7 @@
           "selection_mode": "How to select entities"
         },
         "data_description": {
-          "selection_mode": "Pick entities one by one, add every entity of chosen domains or labels, add everything supported, or remove all entities from Sber"
+          "selection_mode": "Bulk selection keeps existing exports. Review and uncheck any additions before saving. Use manual selection to remove entities or include service controls."
         }
       },
       "select_entities": {
@@ -621,23 +742,23 @@
         }
       },
       "select_domains": {
-        "title": "Select by Domain",
-        "description": "Select domains to add all their entities to Sber. Existing selections will be preserved.",
+        "title": "Select by domain",
+        "description": "Counts show new entities. Select individual channels on the next step.",
         "data": {
-          "domains": "Domains to add"
+          "domains": "Domains"
         },
         "data_description": {
-          "domains": "Enabled entities of the selected domains are added, one per HA device — the one Sber can control best. The number in brackets counts the domain's enabled entities"
+          "domains": "For switches with light.* entity IDs, select Lights."
         }
       },
       "select_labels": {
         "title": "Select by Label",
-        "description": "Select labels to add all entities with those labels to Sber. Existing selections will be preserved.",
+        "description": "Review new entities with at least one of the selected labels on the next step.",
         "data": {
           "labels": "Labels"
         },
         "data_description": {
-          "labels": "Every supported entity carrying at least one of the selected labels is added"
+          "labels": "Uses labels assigned directly to entities in Home Assistant."
         }
       },
       "type_overrides": {
@@ -676,6 +797,16 @@
         "data_description": {
           "confirm": "For adding trust, confirm only after checking the displayed fingerprint. Removing trust restores system CA verification."
         }
+      },
+      "bulk_preview": {
+        "title": "Review channels",
+        "description": "Existing exports ({kept}) will be kept. Only checked entries from the {new} new candidates will be added.\n\nSkipped {service} service or hidden entities, {represented} duplicate controls and {other} linked sensors or unsupported entities.",
+        "data": {
+          "additions": "New entities"
+        },
+        "data_description": {
+          "additions": "Uncheck unwanted channels. Leave all unchecked to keep your current setup."
+        }
       }
     },
     "abort": {
@@ -685,7 +816,8 @@
       "certificate_unavailable": "Could not fetch the broker certificate. Check the network and try again.",
       "certificate_changed": "The broker certificate changed since inspection. Review the new fingerprint before confirming again.",
       "certificate_invalid": "The certificate is expired, not yet valid or does not match the broker hostname.",
-      "certificate_confirmation_required": "Confirm the trust change explicitly."
+      "certificate_confirmation_required": "Confirm the trust change explicitly.",
+      "selection_changed": "The available channels changed. Review the updated selection and confirm again."
     }
   },
   "issues": {
@@ -796,6 +928,15 @@
         "refresh": "Inspect again",
         "trust": "Trust the displayed certificate",
         "remove": "Remove stored trust"
+      }
+    },
+    "selection_mode": {
+      "options": {
+        "manual": "Edit the list manually",
+        "by_domain": "Add by domain",
+        "by_label": "Add by label",
+        "add_all": "Review all available channels",
+        "clear_all": "Remove all entities from Sber"
       }
     }
   }

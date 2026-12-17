@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
-import pytest
 
 from custom_components.sber_mqtt_bridge.const import (
     CONF_SBER_BROKER,

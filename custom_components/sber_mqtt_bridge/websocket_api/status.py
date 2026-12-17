@@ -11,9 +11,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import label_registry as lr
 
 from ..conflict import detect_conflicts
-from ..const import CONF_HUB_AUTO_PARENT, CONF_SBER_LOGIN, SETTINGS_DEFAULTS
+from ..const import CONF_HUB_AUTO_PARENT, CONF_LABEL_RULES, CONF_SBER_LOGIN, SETTINGS_DEFAULTS
 from ..message_logger import last_error_moment, parse_sber_error
 from ._common import (  # noqa: F401 — get_bridge re-exported for test patching
     WS_ENTITY_ID,
@@ -41,6 +42,7 @@ async def ws_get_devices(
     """Get all exposed Sber devices with their states."""
     devices: list[dict[str, Any]] = []
     links = bridge.entity_links
+    rules = bridge.config_entry.options.get(CONF_LABEL_RULES)
     for eid, entity in bridge.entities.items():
         device_data: dict[str, Any] = {
             "entity_id": eid,
@@ -54,6 +56,12 @@ async def ws_get_devices(
         }
         if eid in links:
             device_data["linked_entities"] = links[eid]
+        if rules:
+            device_data["manual"] = eid not in rules["automatic"]
+            device_data["export_labels"] = [
+                label.name if (label := lr.async_get(hass).async_get_label(key)) else key
+                for key in rules["sources"].get(eid, [])
+            ]
         devices.append(device_data)
 
     enabled_ids = set(bridge.enabled_entity_ids)

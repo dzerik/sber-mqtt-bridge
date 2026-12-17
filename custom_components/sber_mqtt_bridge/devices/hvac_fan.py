@@ -11,7 +11,7 @@ from typing import ClassVar
 
 from ..sber_constants import SberFeature
 from ..sber_models import make_bool_value, make_enum_value, make_state
-from .base_entity import AttrSpec, BaseEntity, CommandResult, _safe_int_parser
+from .base_entity import AttrSpec, CommandResult, _safe_int_parser
 from .fan_speed_mixin import (
     _SBER_SPEED_TO_PERCENTAGE,
     SBER_SPEED_VALUES,
@@ -41,7 +41,7 @@ __all__ = [
 ]
 
 
-class HvacFanEntity(FanSpeedMixin, BaseEntity):
+class HvacFanEntity(FanSpeedMixin):
     """Sber fan entity for ventilator control.
 
     Maps HA fan entities to the Sber 'hvac_fan' category with support for:

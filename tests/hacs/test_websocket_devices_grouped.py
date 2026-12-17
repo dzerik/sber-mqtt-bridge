@@ -295,6 +295,13 @@ class TestListDevicesForCategory:
 
 
 class TestAddHaDevice:
+    @pytest.fixture(autouse=True)
+    def registered_devices(self):
+        devices = {"dev1": _make_device("dev1")}
+        with patch("homeassistant.helpers.device_registry.async_get") as registry:
+            registry.return_value.async_get.side_effect = devices.get
+            yield devices
+
     @pytest.mark.asyncio
     async def test_entry_not_found(self, hass, connection):
         with patch(
@@ -448,6 +455,36 @@ class TestAddHaDevice:
 
         hass.config_entries.async_update_entry.assert_not_called()
         connection.send_result.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("reason", ["disabled", "own", "disabled_device"])
+    async def test_reject_stale_or_internal_primary(
+        self, hass, connection, mock_get_config_entry, registered_devices, reason
+    ):
+        """A device might be disabled while the user is editing its room."""
+        entity = _make_entity(
+            "light.lamp",
+            device_id="dev1",
+            disabled_by="user" if reason == "disabled" else None,
+            platform="sber_mqtt_bridge" if reason == "own" else "mqtt",
+        )
+        if reason == "disabled_device":
+            registered_devices["dev1"].disabled_by = "user"
+        with patch("homeassistant.helpers.entity_registry.async_get") as registry:
+            registry.return_value.async_get.return_value = entity
+            await dispatch(
+                ws_add_ha_device,
+                hass,
+                connection,
+                {
+                    "id": 22,
+                    "device_id": "dev1",
+                    "primary_entity_id": entity.entity_id,
+                    "category": "light",
+                },
+            )
+        assert connection.send_error.call_args[0][1] == "primary_unavailable"
+        hass.config_entries.async_update_entry.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_primary_not_found(self, hass, connection):

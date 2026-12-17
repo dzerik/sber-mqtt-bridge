@@ -148,6 +148,26 @@ class TestEmptyRegistry:
         assert grouper.list_for_category("nonexistent_xyz") == []
 
 
+def test_wizard_uses_public_lookup_without_registry_mapping(hass, mock_registries):
+    """Do not trigger HA's deprecation checks for every entity in the registry."""
+    entities, devices, _ = mock_registries
+    by_id = {"dev1": _make_device("dev1", name="Relay"), "off": _make_device("off", disabled_by="user")}
+    devices.async_get.side_effect = by_id.get
+    del devices.devices
+    _set_entities(
+        entities,
+        [
+            _make_entity("switch.left", device_id="dev1"),
+            _make_entity("switch.right", device_id="dev1"),
+            _make_entity("switch.disabled", device_id="off"),
+        ],
+    )
+
+    groups = HaDeviceGrouper(hass).list_for_category("relay")
+
+    assert [group.device_id for group in groups] == ["dev1"]
+
+
 def test_input_boolean_without_device_is_available_in_both_categories(hass, mock_registries):
     """Helpers are selectable without inventing a physical HA device."""
     entity_reg, _, _ = mock_registries

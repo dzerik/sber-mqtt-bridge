@@ -74,7 +74,7 @@ def validate_certificate_trust(certificate: ServerCertificate, fingerprint: str)
 
 def _name_text(name: x509.Name) -> str:
     """Format a certificate name without exposing cryptography objects."""
-    return ", ".join(f"{attribute.oid._name or attribute.oid.dotted_string}={attribute.value}" for attribute in name)
+    return ", ".join(f"{attribute.oid._name or attribute.oid.dotted_string}={attribute.value!s}" for attribute in name)
 
 
 def _hostname_matches(certificate: x509.Certificate, host: str) -> bool:

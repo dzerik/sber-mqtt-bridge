@@ -1,8 +1,7 @@
 """Тесты типизации: mypy-гейт и контракт ``DeviceData``.
 
 Полный гейт — ``mypy custom_components/sber_mqtt_bridge/`` — выполняет CI
-(шаг «Mypy» в ``.github/workflows/ci.yaml``); модули, где ошибки типов ещё
-есть, перечислены в ``[[tool.mypy.overrides]]`` в pyproject.toml.  Этот тест —
+(шаг «Mypy» в ``.github/workflows/ci.yaml``).  Этот тест —
 быстрая локальная проверка модулей «инфраструктурного» слоя (загрузчик
 сущностей, диспетчер команд, форвардер состояний, WebSocket API): если кто-то
 вернёт в них аннотацию ``object`` вместо реального типа или уронит narrowing —
@@ -16,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -41,7 +41,7 @@ TYPED_MODULES = (
 )
 """Модули, для которых mypy обязан быть зелёным."""
 
-MYPY_CACHE_DIR = Path(tempfile.gettempdir()) / "sber-mqtt-bridge-mypy-cache"
+MYPY_CACHE_DIR = Path(tempfile.gettempdir()) / "sber-mqtt-bridge-mypy-cache" / version("homeassistant")
 """Кэш вне репозитория: повторный прогон занимает секунды, а рабочее дерево
 не обрастает неотслеживаемым ``.mypy_cache/``."""
 
@@ -58,6 +58,12 @@ def test_infrastructure_modules_typecheck_clean() -> None:
     """
     pytest.importorskip("mypy", reason="mypy не установлен в этом окружении")
 
+    env = {**os.environ, "MYPY_FORCE_COLOR": "0"}
+    # HA aliases voluptuous to probatio at runtime. Mirror that in the type checker.
+    import voluptuous as vol
+
+    if vol.Schema.__module__.startswith("probatio."):
+        env["MYPYPATH"] = str(REPO_ROOT / "tools/typing/ha_probatio")
     result = subprocess.run(  # noqa: S603 - фиксированная команда, без пользовательского ввода
         [
             sys.executable,
@@ -71,7 +77,7 @@ def test_infrastructure_modules_typecheck_clean() -> None:
         capture_output=True,
         text=True,
         check=False,
-        env={**os.environ, "MYPY_FORCE_COLOR": "0"},
+        env=env,
     )
 
     assert result.returncode == 0, f"mypy нашёл ошибки типов:\n{result.stdout}{result.stderr}"

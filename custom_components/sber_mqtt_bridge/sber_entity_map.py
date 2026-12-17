@@ -18,6 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from .device_info import device_hardware
 from .devices.base_entity import BaseEntity
 from .devices.climate import ClimateEntity
 from .devices.curtain import CurtainEntity
@@ -628,9 +629,11 @@ def climate_device_class(hass: HomeAssistant, entry: er.RegistryEntry) -> str:
     if any(mode not in ("heat", "off", "auto") for mode in modes):
         return ""
 
-    device = dr.async_get(hass).async_get(entry.device_id)
-    if device is not None:
-        for model in (device.model_id, device.model):
+    registry = dr.async_get(hass)
+    device = registry.async_get(entry.device_id)
+    hardware = device_hardware(registry, device) if device else None
+    if hardware is not None:
+        for model in (hardware.model_id, hardware.model):
             if isinstance(model, str) and _RADIATOR_MODEL.search(model):
                 return "radiator"
     return ""

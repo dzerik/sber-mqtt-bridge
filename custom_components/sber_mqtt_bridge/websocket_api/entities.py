@@ -21,6 +21,7 @@ from ..const import (
     CONF_ENTITY_OPTIONS,
     CONF_ENTITY_TYPE_OVERRIDES,
     CONF_EXPOSED_ENTITIES,
+    CONF_LABEL_RULES,
 )
 from ..devices.gate import (
     GATE_OPTION_AUTO_CLOSE_TIME,
@@ -29,6 +30,8 @@ from ..devices.gate import (
     GATE_OPTION_TRAVEL_TIME,
     IMPULSE_SERVICE_OPTIONS,
 )
+from ..entity_selection import linked_entity_ids
+from ..label_rules import manual_selection
 from ._common import (  # noqa: F401 — get_bridge / get_config_entry re-exported for test patching
     ENTITY_OPTIONS_SCHEMA,
     OVERRIDABLE_CATEGORIES,
@@ -81,11 +84,33 @@ async def ws_add_entities(
     entry: Any,
 ) -> None:
     """Add entities to the exposed list and apply them to the running bridge."""
+    if not linked_entity_ids(entry.options).isdisjoint(msg["entity_ids"]):
+        connection.send_error(
+            msg["id"], "primary_unavailable", "Unlink the selected sensor before adding it separately"
+        )
+        return
+    connection.send_result(msg["id"], add_entities(hass, entry, msg["entity_ids"]))
+
+
+def add_entities(
+    hass: HomeAssistant, entry: Any, entity_ids: Iterable[str], *, links: dict[str, dict[str, str]] | None = None
+) -> dict[str, Any]:
+    """Merge additions into the current options and refresh the running bridge once.
+
+    Args:
+        hass: Home Assistant instance.
+        entry: Live config entry with any concurrent edits.
+        entity_ids: Requested channels in display order.
+        links: Confirmed role mappings for new primaries, if reviewed in the wizard.
+
+    Returns:
+        Newly added IDs and the size of the saved export.
+    """
     current: list[str] = list(entry.options.get(CONF_EXPOSED_ENTITIES, []))
     current_set = set(current)
     added: list[str] = []
 
-    for eid in msg["entity_ids"]:
+    for eid in entity_ids:
         if eid not in current_set:
             current.append(eid)
             current_set.add(eid)
@@ -94,10 +119,18 @@ async def ws_add_entities(
     if added:
         new_options = dict(entry.options)
         new_options[CONF_EXPOSED_ENTITIES] = current
+        if links is not None:
+            saved = dict(entry.options.get(CONF_ENTITY_LINKS, {}))
+            for eid in added:
+                if roles := links.get(eid):
+                    saved[eid] = roles
+                else:
+                    saved.pop(eid, None)
+            new_options[CONF_ENTITY_LINKS] = saved
         hass.config_entries.async_update_entry(entry, options=new_options)
         apply_entity_changes(get_bridge(hass), "entities added in the panel")
 
-    connection.send_result(msg["id"], {"added": added, "total": len(current)})
+    return {"added": added, "total": len(current)}
 
 
 @websocket_api.websocket_command(
@@ -137,6 +170,7 @@ async def ws_remove_entities(
         # options mapping, so neither write loses the other's keys.
         new_options = dict(entry.options)
         new_options[CONF_EXPOSED_ENTITIES] = new_list
+        manual_selection(new_options, to_remove.intersection(current))
         new_options[CONF_ENTITY_TYPE_OVERRIDES] = overrides
         new_options[CONF_ENTITY_LINKS] = entity_links
         new_options[CONF_ENTITY_OPTIONS] = entity_options
@@ -355,6 +389,7 @@ async def ws_clear_all(
     new_options = dict(entry.options)
     previous_count = len(new_options.get(CONF_EXPOSED_ENTITIES, []))
     new_options[CONF_EXPOSED_ENTITIES] = []
+    new_options.pop(CONF_LABEL_RULES, None)
     new_options[CONF_ENTITY_TYPE_OVERRIDES] = {}
     new_options[CONF_ENTITY_LINKS] = {}
     new_options[CONF_ENTITY_OPTIONS] = {}

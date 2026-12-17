@@ -547,8 +547,8 @@ def test_device_absent_from_registry_demotes_entity_to_standalone(env) -> None:
     assert _sber_device_ids(result) == ["root", "light.ok", "light.healthy"]
 
 
-def test_multiple_entities_of_one_device_are_reported(env, caplog) -> None:
-    """Duplicate-risk warning fires only for real (non-linked) duplicates."""
+def test_independent_channels_are_not_reported_as_duplicates(env, caplog) -> None:
+    """Two light entities sharing a physical device are independent outputs."""
     for eid in ("light.a", "light.b"):
         env.entries[eid] = _make_reg_entry(eid, device_id="dev1")
         env.states[eid] = _FakeState(eid, "on")
@@ -559,10 +559,24 @@ def test_multiple_entities_of_one_device_are_reported(env, caplog) -> None:
         result = SberEntityLoader(env.hass, entry).load()
 
     assert set(result.entities) == {"light.a", "light.b"}
+    assert not [rec for rec in caplog.records if "may cause duplicates" in rec.getMessage()]
+
+
+def test_two_exposed_views_of_one_switch_are_reported(env, caplog) -> None:
+    """A warning requires proof that both entities address the same output."""
+    env.entries["light.a"] = _make_reg_entry("light.a", platform="switch_as_x")
+    env.entries["light.a"].config_entry_id = "conversion"
+    env.hass.config_entries.async_get_entry.return_value.options = {"entity_id": "switch.b"}
+    env.entries["switch.b"] = _make_reg_entry("switch.b")
+    for eid in ("light.a", "switch.b"):
+        env.states[eid] = _FakeState(eid, "on")
+    entry = env.make_entry({CONF_EXPOSED_ENTITIES: ["light.a", "switch.b"]})
+    with caplog.at_level(logging.WARNING, logger=entity_registry_module.__name__):
+        SberEntityLoader(env.hass, entry).load()
     conflict = [rec.getMessage() for rec in caplog.records if "may cause duplicates" in rec.getMessage()]
     assert len(conflict) == 1
     assert "light.a" in conflict[0]
-    assert "light.b" in conflict[0]
+    assert "switch.b" in conflict[0]
 
 
 def test_single_entity_per_device_reports_no_conflict(env, caplog) -> None:

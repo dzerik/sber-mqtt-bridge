@@ -45,8 +45,8 @@ async def test_review_then_trust_preserves_unloaded_entry_options(hass, no_real_
         )
         assert inspect.call_count == 2, "confirm must re-fetch the certificate"
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert dict(entry.options) == {**OPTIONS, "sber_trusted_certificate": CERTIFICATE.pem, "sber_verify_ssl": True}
     await hass.async_block_till_done()
+    assert dict(entry.options) == {**OPTIONS, "sber_trusted_certificate": CERTIFICATE.pem, "sber_verify_ssl": True}
 
 
 async def test_trust_requires_explicit_confirmation(hass, no_real_setup):

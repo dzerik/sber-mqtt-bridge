@@ -133,7 +133,7 @@ async def test_options_forms_describe_every_field(hass: HomeAssistant, no_real_s
 
     menu = await advanced("select_entities_menu")
     _assert_described("options", menu)
-    for mode in ("manual", "by_domain", "by_label"):
+    for mode in ("manual", "by_domain", "by_label", "add_all"):
         result = await advanced("select_entities_menu")
         _assert_described("options", await options.async_configure(result["flow_id"], {"selection_mode": mode}))
 

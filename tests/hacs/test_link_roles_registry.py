@@ -756,6 +756,12 @@ class TestSensorAirWizardClassification:
 class TestAddHaDeviceAcceptsAirLinks:
     """``ws_add_ha_device`` must persist an air link, not reject it."""
 
+    @pytest.fixture(autouse=True)
+    def registered_devices(self):
+        with patch("homeassistant.helpers.device_registry.async_get") as devices:
+            devices.return_value.async_get.side_effect = _reg_device
+            yield
+
     @staticmethod
     def _ws_context(entries):
         entry = MagicMock()

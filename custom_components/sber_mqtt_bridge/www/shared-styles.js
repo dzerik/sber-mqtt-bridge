@@ -37,7 +37,7 @@ export const buttonStyles = css`
     opacity: 0.85;
   }
   .btn-primary {
-    background: var(--primary-color);
+    background: var(--primary-color, #006ba6);
     color: #fff;
   }
   .btn-secondary {
