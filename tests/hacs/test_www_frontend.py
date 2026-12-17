@@ -607,6 +607,7 @@ EXPECTED_ELEMENTS = {
     "sber-traces",
     "sber-validation",
     "sber-wizard",
+    "sber-selection",
 }
 
 # Enough of a DOM for lit and the components to evaluate.  Not a rendering

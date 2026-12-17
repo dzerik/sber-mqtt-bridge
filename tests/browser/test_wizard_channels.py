@@ -22,7 +22,7 @@ def browser():
 
 
 @pytest.fixture
-def page(browser):
+def wizard(browser):
     """Serve only local modules and pass a device with three outputs and a setting."""
     page = browser.new_page(viewport={"width": 360, "height": 780})
     errors = []
@@ -73,11 +73,16 @@ def page(browser):
         }""",
         [CHANNELS, json.loads((COMPONENT / "translations/ru.json").read_text())],
     )
-    page.get_by_role("radio", name="Свет").click()
-    page.locator(".dialog-footer .btn-primary").click()
     yield page
     page.close()
     assert not errors
+
+
+@pytest.fixture
+def page(wizard):
+    wizard.get_by_role("radio", name="Свет").click()
+    wizard.locator(".dialog-footer .btn-primary").click()
+    return wizard
 
 
 def finish(page):
@@ -199,3 +204,191 @@ def test_showing_service_controls_never_reexports_existing_channels(page):
     page.get_by_role("checkbox", name="Подсветка").check()
     show.uncheck()
     expect(page.locator(".dialog-footer .btn-primary")).to_be_disabled()
+
+
+@pytest.fixture
+def selection(wizard):
+    wizard.evaluate(
+        """() => {
+          const element = document.querySelector("sber-wizard");
+          const original = element.hass.callWS;
+          const channel = {area:"Кухня", area_id:"kitchen", device:"Двойное реле", category:"light",
+             entity_labels:[], device_labels:["home"], area_labels:["floor"]};
+          const channels = [
+            {...channel, name:"Стол", entity_id:"light.desk", entity_labels:["home"], revision:"1".repeat(64)},
+            {...channel, name:"Фартук", entity_id:"light.wall", revision:"2".repeat(64)},
+            {...channel, name:"Индикатор", entity_id:"light.led", manual_reason:"config", revision:"3".repeat(64)},
+            {...channel, name:"Влажность", category:"sensor_air", entity_id:"sensor.humidity", telemetry:true,
+              area:"Ванная", area_id:"bath", area_labels:[], device_labels:[], revision:"4".repeat(64)},
+          ];
+          window.listCalls = 0;
+          element.hass.callWS = async (msg) => {
+            if (msg.type.endsWith("/list_selection")) {
+              window.listCalls++;
+              return {kept:43, labels:{home:"В Салют",floor:"Первый этаж"}, channels};
+            }
+            if (msg.type.endsWith("/add_selection")) {
+              window.added.push(msg);
+              if (window.stale) throw {code:"selection_changed"};
+              return {added:Object.keys(msg.selection)};
+            }
+            return original(msg);
+          };
+          element.addEventListener("wizard-complete", e => window.completed = e.detail.added_entity_ids);
+        }"""
+    )
+    return wizard
+
+
+@pytest.mark.parametrize("width", [320, 980])
+def test_label_sources_and_independent_confirmation(selection, width):
+    page = selection
+    page.set_viewport_size({"width": width, "height": 700})
+    page.get_by_role("radio", name="Метки", exact=True).check()
+    page.get_by_role("checkbox", name="В Салют").check()
+    page.get_by_role("checkbox", name="Первый этаж").check()
+    page.get_by_role("button", name="Далее").click()
+    expect(page.get_by_role("checkbox", name="Стол")).to_have_count(1)
+    expect(page.get_by_role("checkbox", name="Стол")).to_be_checked()
+    page.get_by_role("checkbox", name="Фартук").uncheck()
+    expect(page.get_by_text("Индикатор", exact=True)).not_to_be_visible()
+    expect(page.get_by_text("Влажность", exact=True)).not_to_be_visible()
+    assert (
+        page.evaluate("document.querySelector('sber-wizard').shadowRoot.querySelector('.dialog').scrollWidth") <= width
+    )
+    page.get_by_role("button", name="Проверить (1)").click()
+    expect(page.get_by_text("Фартук", exact=True)).not_to_be_visible()
+    assert page.evaluate("window.added") == []
+    page.get_by_role("button", name="Добавить (1)").click()
+    expect(page.get_by_role("dialog")).not_to_be_visible()
+    assert page.evaluate("window.added") == [
+        {"type": "sber_mqtt_bridge/add_selection", "selection": {"light.desk": "1" * 64}}
+    ]
+    assert page.evaluate("window.completed") == ["light.desk"]
+
+
+def test_entity_only_matching_and_area_override(selection):
+    page = selection
+    page.get_by_role("radio", name="Метки", exact=True).check()
+    page.get_by_role("checkbox", name="Учитывать метки").uncheck()
+    expect(page.get_by_text("Первый этаж")).not_to_be_visible()
+    page.get_by_role("checkbox", name="В Салют").press("Space")
+    page.get_by_role("button", name="Далее").click()
+    expect(page.get_by_role("checkbox", name="Стол")).to_be_checked()
+    expect(page.get_by_text("Фартук", exact=True)).not_to_be_visible()
+    page.get_by_role("radio", name="Комнаты").check()
+    page.get_by_role("checkbox", name="Ванная").check()
+    page.get_by_role("button", name="Далее").click()
+    expect(page.get_by_role("checkbox", name="Влажность")).to_be_checked()
+    expect(page.get_by_text("Стол", exact=True)).not_to_be_visible()
+    assert page.evaluate("window.listCalls") == 1
+    assert page.evaluate("window.added") == []
+
+
+def test_domain_search_manual_and_review(selection):
+    page = selection
+    page.get_by_role("radio", name="Тип HA", exact=True).check()
+    page.get_by_role("searchbox").fill("освещ")
+    page.get_by_role("checkbox", name="Освещение (light)").check()
+    page.get_by_role("button", name="Далее").click()
+    page.get_by_role("checkbox", name="Показать служебные").check()
+    expect(page.get_by_role("checkbox", name="Индикатор")).not_to_be_checked()
+    page.get_by_role("checkbox", name="Индикатор").check()
+    page.get_by_role("checkbox", name="Показать служебные").uncheck()
+    page.get_by_role("searchbox").fill("light.wall")
+    expect(page.get_by_text("Стол", exact=True)).not_to_be_visible()
+    page.get_by_role("button", name="Проверить (2)").click()
+    expect(page.get_by_text("Стол", exact=True)).to_be_visible()
+    expect(page.get_by_text("Фартук", exact=True)).to_be_visible()
+    expect(page.get_by_text("Индикатор", exact=True)).not_to_be_visible()
+    page.get_by_role("button", name="Назад").click()
+    expect(page.get_by_role("checkbox", name="Стол")).to_be_checked()
+    assert page.evaluate("window.added") == []
+
+
+def test_all_requires_explicit_selection_and_stale_review_can_refresh(selection):
+    page = selection
+    page.get_by_role("radio", name="Все", exact=True).check()
+    expect(page.get_by_role("button", name="Проверить (0)")).to_be_disabled()
+    expect(page.get_by_text("Влажность", exact=True)).not_to_be_visible()
+    page.get_by_role("searchbox").fill("Фартук")
+    page.get_by_role("button", name="Выбрать основные").click()
+    page.get_by_role("button", name="Проверить (1)").click()
+    page.evaluate("window.stale = true")
+    page.get_by_role("button", name="Добавить (1)").click()
+    expect(page.get_by_role("alert")).to_contain_text("Данные в HA изменились")
+    assert page.evaluate("window.completed") is None
+    page.get_by_role("button", name="Обновить список").click()
+    expect(page.get_by_role("button", name="Проверить (0)")).to_be_disabled()
+    assert page.evaluate("window.listCalls") == 2
+    assert page.evaluate("window.added.length") == 1
+
+
+def test_switching_after_a_failed_load_does_not_leave_spinner(selection):
+    page = selection
+    page.evaluate(
+        """() => {
+            const hass = document.querySelector("sber-wizard").hass;
+            const call = hass.callWS;
+            hass.callWS = (req) => {
+              hass.callWS = call;
+              return Promise.reject({message:"Offline"});
+            };
+        }"""
+    )
+    page.get_by_role("radio", name="Метки", exact=True).check()
+    expect(page.get_by_role("alert")).to_contain_text("Offline")
+    page.get_by_role("radio", name="Комнаты").check()
+    expect(page.get_by_role("checkbox", name="Ванная")).to_be_visible()
+
+
+def test_confirming_locks_the_wizard_until_ha_replies(selection):
+    page = selection
+    page.evaluate(
+        """() => {
+            const hass = document.querySelector("sber-wizard").hass;
+            const call = hass.callWS;
+            hass.callWS = (req) => req.type.endsWith("/add_selection")
+              ? new Promise(resolve => { window.complete = () => resolve(call(req)); }) : call(req);
+        }"""
+    )
+    page.get_by_role("radio", name="Все", exact=True).check()
+    page.get_by_role("checkbox", name="Стол").press("Space")
+    page.get_by_role("button", name="Проверить (1)").click()
+    page.get_by_role("button", name="Добавить (1)").click()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("radio", name="Комнаты")).to_be_disabled()
+    expect(page.get_by_role("button", name="Закрыть мастер")).to_be_disabled()
+    expect(page.get_by_role("button", name="Назад")).to_be_disabled()
+    page.evaluate("window.complete()")
+    expect(page.get_by_role("dialog")).not_to_be_visible()
+    assert page.evaluate("window.added.length") == 1
+
+
+def test_label_on_only_hidden_or_already_represented_relays_shows_reasons_without_selecting(selection):
+    page = selection
+    page.evaluate(
+        """() => {
+            const hass = document.querySelector("sber-wizard").hass;
+            const call = hass.callWS;
+            hass.callWS = async (msg) => {
+              const data = await call(msg);
+              data.channels = data.channels.slice(0, 2).map((row, i) => ({
+                ...row, entity_id: "switch.relay_" + i, manual_reason: i ? "hidden" : "represented",
+              }));
+              return data;
+            };
+        }"""
+    )
+    page.get_by_role("radio", name="Метки", exact=True).check()
+    page.get_by_role("checkbox", name="В Салют").check()
+    page.get_by_role("button", name="Далее").click()
+    expect(page.get_by_text("Этим выходом уже управляет другая сущность")).to_be_visible()
+    expect(page.get_by_text("Скрыто в Home Assistant")).to_be_visible()
+    expect(page.get_by_role("button", name="Выбрать основные")).to_be_disabled()
+    expect(page.get_by_role("button", name="Проверить (0)")).to_be_disabled()
+    page.get_by_role("checkbox", name="Фартук").press("Space")
+    page.get_by_role("button", name="Проверить (1)").click()
+    expect(page.get_by_text("Фартук", exact=True)).to_be_visible()
+    expect(page.get_by_text("Стол", exact=True)).not_to_be_visible()
+    assert page.evaluate("window.added") == []

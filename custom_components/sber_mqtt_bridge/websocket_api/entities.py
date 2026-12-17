@@ -81,11 +81,25 @@ async def ws_add_entities(
     entry: Any,
 ) -> None:
     """Add entities to the exposed list and apply them to the running bridge."""
+    connection.send_result(msg["id"], add_entities(hass, entry, msg["entity_ids"]))
+
+
+def add_entities(hass: HomeAssistant, entry: Any, entity_ids: Iterable[str]) -> dict[str, Any]:
+    """Merge additions into the current options and refresh the running bridge once.
+
+    Args:
+        hass: Home Assistant instance.
+        entry: Live config entry with any concurrent edits.
+        entity_ids: Requested channels in display order.
+
+    Returns:
+        Newly added IDs and the size of the saved export.
+    """
     current: list[str] = list(entry.options.get(CONF_EXPOSED_ENTITIES, []))
     current_set = set(current)
     added: list[str] = []
 
-    for eid in msg["entity_ids"]:
+    for eid in entity_ids:
         if eid not in current_set:
             current.append(eid)
             current_set.add(eid)
@@ -97,7 +111,7 @@ async def ws_add_entities(
         hass.config_entries.async_update_entry(entry, options=new_options)
         apply_entity_changes(get_bridge(hass), "entities added in the panel")
 
-    connection.send_result(msg["id"], {"added": added, "total": len(current)})
+    return {"added": added, "total": len(current)}
 
 
 @websocket_api.websocket_command(

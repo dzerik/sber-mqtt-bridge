@@ -61,6 +61,7 @@ from .log import ws_clear_message_log, ws_message_log, ws_subscribe_messages
 from .raw import ws_raw_config, ws_raw_states, ws_send_raw_config, ws_send_raw_state
 from .reference import ws_feature_labels
 from .replay import ws_command_schema, ws_inject_sber_message, ws_replay_message
+from .selection import ws_add_selection, ws_list_selection
 from .settings import (
     ws_download_certificate,
     ws_get_settings,
@@ -91,6 +92,7 @@ __all__ = [
     # Re-exports for tests / external use
     "ws_add_entities",
     "ws_add_ha_device",
+    "ws_add_selection",
     "ws_auto_link_all",
     "ws_clear_all",
     "ws_clear_message_log",
@@ -112,6 +114,7 @@ __all__ = [
     "ws_inspect_certificate",
     "ws_list_categories",
     "ws_list_devices_for_category",
+    "ws_list_selection",
     "ws_list_state_diffs",
     "ws_list_traces",
     "ws_list_validation_issues",
@@ -153,6 +156,8 @@ _COMMANDS = (
     ws_list_categories,
     ws_list_devices_for_category,
     ws_add_ha_device,
+    ws_list_selection,
+    ws_add_selection,
     # Entity management (raw / fallback)
     ws_add_entities,
     ws_remove_entities,

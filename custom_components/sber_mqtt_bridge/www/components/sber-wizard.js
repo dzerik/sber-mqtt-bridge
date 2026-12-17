@@ -1,6 +1,8 @@
 /**
  * Sber MQTT Bridge -- Device-centric Add Device Wizard (v1.26.0, 3 steps).
  *
+ * The label, area, HA domain and all-channel paths share sber-selection.
+ * The default path is a three-step wizard for one physical device.
  * Step 1: Pick a Sber device type from a category grid.
  * Step 2: Pick an HA device whose primary entity can be promoted into
  *         the chosen category.  Each card is expanded in place with
@@ -27,12 +29,18 @@ const { t, ensurePanelTranslations } = await import(`../localize.js${_q}`);
 const { acceptsEnergyRoles, linkRoleLabel, linkRoleNames, missingEnergyRoles, roleNames, splitEnergyLinks } = await import(`../link-roles.js${_q}`);
 const { dialogStyles, buttonStyles, filterInputStyles } = await import(`../shared-styles.js${_q}`);
 
+await import(`./sber-selection.js${_q}`);
+
+const METHODS = ["category", "labels", "areas", "domains", "all"];
+
 class SberWizard extends LitElement {
   static get properties() {
     return {
       hass: { type: Object },
       open: { type: Boolean, reflect: true },
       _step: { type: Number },
+      _method: { state: true },
+      _savingSelection: { state: true },
       _categories: { type: Array },
       _categoryGroups: { type: Array },
       _selectedCategory: { type: String },
@@ -63,6 +71,8 @@ class SberWizard extends LitElement {
 
   _reset() {
     this._step = 1;
+    this._method = "category";
+    this._savingSelection = false;
     this._categories = [];
     this._categoryGroups = [];
     this._selectedCategory = "";
@@ -136,6 +146,7 @@ class SberWizard extends LitElement {
   }
 
   hide() {
+    if (this._savingSelection) return;
     this.open = false;
     /* Return focus to whatever opened the wizard (WCAG 2.4.3). */
     const target = this._returnFocusTo;
@@ -482,20 +493,43 @@ class SberWizard extends LitElement {
         >
           <div class="dialog-header">
             <h2 id="wizard-title">${t(this.hass, "wizard.title")}</h2>
-            <button class="close-btn" aria-label="${t(this.hass, 'wizard.close')}" @click=${this.hide}>\u2715</button>
+            <button class="close-btn" ?disabled=${this._savingSelection} aria-label="${t(this.hass, 'wizard.close')}" @click=${this.hide}>\u2715</button>
           </div>
-          ${this._renderStepper()}
-          <div class="body">
-            ${this._error
-              ? html`<div class="error-banner">${this._error}</div>`
-              : ""}
-            ${this._step === 1 ? this._renderStep1()
-              : this._step === 2 ? this._renderStep2()
-              : this._renderStep3()}
-          </div>
-          ${this._renderFooter()}
+          ${this._step === 1 ? this._renderMethods() : ""}
+          ${this._method === "category" ? this._renderCategoryWizard() : html`
+            <sber-selection .hass=${this.hass} .method=${this._method} .categories=${this._categories}
+              @saving-selection=${(e) => { this._savingSelection = e.detail; }}
+              @wizard-complete=${this.hide}></sber-selection>
+          `}
         </div>
       </div>
+    `;
+  }
+
+  _renderMethods() {
+    return html`
+      <div class="methods" role="radiogroup" aria-label=${t(this.hass, "selection.method")}>
+        ${METHODS.map((method) => html`
+          <label>
+            <input type="radio" name="method" .checked=${this._method === method}
+              ?disabled=${this._savingSelection} @change=${() => { this._method = method; }} />
+            <span>${t(this.hass, `selection.${method}`)}</span>
+          </label>
+        `)}
+      </div>
+    `;
+  }
+
+  _renderCategoryWizard() {
+    return html`
+      ${this._renderStepper()}
+      <div class="body">
+        ${this._error ? html`<div class="error-banner">${this._error}</div>` : ""}
+        ${this._step === 1 ? this._renderStep1()
+          : this._step === 2 ? this._renderStep2()
+          : this._renderStep3()}
+      </div>
+      ${this._renderFooter()}
     `;
   }
 
@@ -1009,6 +1043,27 @@ class SberWizard extends LitElement {
       .channel-toolbar button:focus-visible {
         outline: 2px solid var(--primary-color, #03a9f4);
         outline-offset: 2px;
+      }
+
+      .methods {
+        display: flex; flex-wrap: wrap; padding: 0 16px;
+        border-bottom: 1px solid var(--divider-color, #ddd);
+      }
+      .methods label { position: relative; flex: 1 0 auto; text-align: center; }
+      .methods input {
+        position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .methods span {
+        display: block; padding: 13px 6px 11px; font-size: 14px; font-weight: 500;
+        color: var(--secondary-text-color); border-bottom: 2px solid transparent;
+      }
+      .methods label:hover span, .methods input:checked + span { color: var(--primary-text-color); }
+      .methods input:checked + span { border-color: var(--primary-color, #0288d1); }
+      .methods input:focus-visible + span { outline: 2px solid var(--primary-color, #0288d1); outline-offset: -3px; }
+      @media (max-width: 440px) {
+        .methods { padding: 0 4px; }
+        .methods span { font-size: 12px; padding: 14px 3px 12px; }
       }
 
       /* Stepper */

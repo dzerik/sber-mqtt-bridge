@@ -55,8 +55,10 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import label_registry as lr
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
@@ -1020,6 +1022,83 @@ class TestHeatingWizard:
         ]
 
 
+class TestPanelSelection:
+    """Preview and commit a selection through HA's real WebSocket dispatcher."""
+
+    async def test_labels_and_effective_areas_identify_each_new_channel(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        registry = er.async_get(hass)
+        device_id = registry.async_get(PUMP).device_id
+        labels = lr.async_get(hass)
+        home = labels.async_create("Whole house").label_id
+        accent = labels.async_create("Accent").label_id
+        rooms = ar.async_get(hass)
+        hall = rooms.async_create("Hall", labels={home})
+        kitchen = rooms.async_create("Kitchen", labels={accent})
+        dr.async_get(hass).async_update_device(device_id, area_id=hall.id, labels={home})
+        registry.async_update_entity(PUMP, area_id=kitchen.id, labels={home})
+        other = registry.async_get_or_create("switch", "test_devices", "other", device_id=device_id)
+        service = registry.async_get_or_create(
+            "switch", "test_devices", "service", device_id=device_id, entity_category=EntityCategory.CONFIG
+        )
+        result = await ok(admin, "list_selection")
+        rows = {row["entity_id"]: row for row in result["channels"]}
+        assert LAMP not in rows
+        assert result["labels"] == {home: "Whole house", accent: "Accent"}
+        assert rows[PUMP]["name"] == "Pump"
+        assert rows[PUMP]["entity_labels"] == [home]
+        assert rows[PUMP]["device_labels"] == [home]
+        assert rows[PUMP]["area_labels"] == [accent]
+        assert rows[PUMP]["area_id"] == kitchen.id
+        assert rows[PUMP]["area"] == "Kitchen"
+        assert rows[other.entity_id]["area_id"] == hall.id
+        assert rows[other.entity_id]["area_labels"] == [home]
+        assert rows[service.entity_id]["manual_reason"] == "config"
+        assert rows[LAMP_TEMP]["telemetry"] is True
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+
+    async def test_confirmation_merges_with_live_export_without_reloading(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        bridge = entry.runtime_data.bridge
+        snapshot = await ok(admin, "list_selection")
+        changes = {row["entity_id"]: row["revision"] for row in snapshot["channels"]}
+        await ok(admin, "add_entities", entity_ids=[LAMP_TEMP])
+        assert await ok(admin, "add_selection", selection=changes) == {"added": [PUMP], "total": 3}
+        await hass.async_block_till_done()
+        assert entry.runtime_data.bridge is bridge
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP, LAMP_TEMP, PUMP]
+        assert set(bridge.entities) == {LAMP, PUMP, LAMP_TEMP}
+        assert await ok(admin, "add_selection", selection=changes) == {"added": [], "total": 3}
+
+    @pytest.mark.parametrize("change", ["device_label", "replacement", "disabled", "room"])
+    async def test_one_stale_channel_blocks_whole_submission(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry, change: str
+    ) -> None:
+        registry = er.async_get(hass)
+        device_id = registry.async_get(PUMP).device_id
+        selection = {row["entity_id"]: row["revision"] for row in (await ok(admin, "list_selection"))["channels"]}
+        assert set(selection) == {PUMP, LAMP_TEMP}
+        if change == "device_label":
+            dr.async_get(hass).async_update_device(device_id, labels={"changed"})
+        elif change == "replacement":
+            registry.async_remove(PUMP)
+            hass.states.async_remove(PUMP)
+            registry.async_get_or_create(
+                "switch", "test_devices", "new", device_id=device_id, suggested_object_id="pump"
+            )
+            assert registry.async_get(PUMP).unique_id == "new"
+        elif change == "room":
+            registry.async_update_entity(PUMP, area_id=ar.async_get(hass).async_create("Kitchen").id)
+        else:
+            registry.async_update_entity(PUMP, disabled_by=er.RegistryEntryDisabler.USER)
+
+        result = await call(admin, "add_selection", selection=selection)
+        assert result["error"]["code"] == "selection_changed"
+        assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+
+
 class TestEntitiesModule:
     """``entities.py`` — add / remove / override / clear.
 
@@ -1566,6 +1645,8 @@ INVALID_PAYLOADS: list[tuple[str, dict[str, Any], str]] = [
     ("device_detail", {}, "missing required entity_id"),
     ("device_detail", {"entity_id": "not an entity id"}, "malformed entity_id"),
     ("list_categories", {"group": "lighting"}, "extra key"),
+    ("add_selection", {"selection": {}}, "empty selection"),
+    ("add_selection", {"selection": {PUMP: "bad"}}, "invalid revision"),
     ("list_devices_for_category", {}, "missing required category"),
     ("list_devices_for_category", {"category": "no_such_category"}, "category outside vol.In"),
     ("add_ha_device", {"device_id": "dev", "primary_entity_id": PUMP}, "missing required category"),
@@ -1669,6 +1750,7 @@ VALID_PAYLOADS: dict[str, dict[str, Any]] = {
     "add_ha_device": {"device_id": "dev", "primary_entity_id": PUMP, "category": "relay"},
     "suggest_links": {"entity_id": LAMP},
     "add_entities": {"entity_ids": [PUMP]},
+    "add_selection": {"selection": {PUMP: "0" * 64}},
     "remove_entities": {"entity_ids": [LAMP]},
     "set_override": {"entity_id": LAMP, "category": "led_strip"},
     "update_gate_options": {"entity_id": LAMP, "invert_contact": True},
