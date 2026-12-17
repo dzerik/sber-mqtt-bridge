@@ -6,7 +6,7 @@ bridge loads anything:
 - a refused login or password fails the setup with ``ConfigEntryAuthFailed``
   (HA opens the reauth flow);
 - an unreachable or silent broker leaves a loaded, disconnected bridge
-  with its recovery panel and background reconnect loop;
+  with its recovery API and background reconnect loop;
 - a successful attempt is not thrown away: the bridge runs on that session.
 
 A failed setup must leave nothing running: no bridge tasks, no HA
@@ -45,8 +45,8 @@ def auto_enable_custom_integrations(enable_custom_integrations: Any) -> None:
 
 @pytest.fixture
 async def ha(hass: HomeAssistant) -> AsyncGenerator[HomeAssistant]:
-    """HA with the frontend (the panel needs it); loaded entries are unloaded afterwards."""
-    assert await async_setup_component(hass, "frontend", {})
+    """Run without the frontend and unload configured entries after each test."""
+    assert await async_setup_component(hass, "websocket_api", {})
     yield hass
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.state is ConfigEntryState.LOADED:
@@ -139,7 +139,7 @@ async def test_refused_credentials_fail_setup_with_auth_failed(
         pytest.param("[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate", id="tls"),
     ],
 )
-async def test_unreachable_broker_keeps_local_panel_available(
+async def test_unreachable_broker_keeps_local_api_available(
     ha: HomeAssistant, monkeypatch: pytest.MonkeyPatch, error: str
 ) -> None:
     """A connection failure leaves recovery controls and saved devices available."""
@@ -151,12 +151,11 @@ async def test_unreachable_broker_keeps_local_panel_available(
     assert await ha.config_entries.async_setup(entry.entry_id)
     await ha.async_block_till_done()
 
-    from homeassistant.components.frontend import DATA_PANELS
-
     from custom_components.sber_mqtt_bridge.websocket_api._common import get_config_entry
 
     assert entry.state is ConfigEntryState.LOADED
-    assert "sber-mqtt-bridge" in ha.data[DATA_PANELS]
+    assert "frontend" not in ha.config.components
+    assert "sberstack_ui" not in ha.config.components
     assert get_config_entry(ha) is entry
     assert entry.runtime_data.bridge.entities_count == 1
     assert not entry.runtime_data.bridge.is_connected
@@ -170,7 +169,7 @@ async def test_unreachable_broker_keeps_local_panel_available(
     assert ACTIVE_ENTRY_KEY not in ha.data[DOMAIN]
 
 
-async def test_silent_broker_keeps_panel_after_timeout(ha: HomeAssistant, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_silent_broker_keeps_local_api_after_timeout(ha: HomeAssistant, monkeypatch: pytest.MonkeyPatch) -> None:
     """No handshake in time: setup gives up quickly and the late session is closed."""
     monkeypatch.setattr(sber_bridge_module, "SETUP_CONNECT_TIMEOUT", 0.05)
     entry = _exposing_entry(ha)
@@ -180,10 +179,9 @@ async def test_silent_broker_keeps_panel_after_timeout(ha: HomeAssistant, monkey
     async with asyncio.timeout(2):
         assert await ha.config_entries.async_setup(entry.entry_id)
 
-    from homeassistant.components.frontend import DATA_PANELS
-
     assert entry.state is ConfigEntryState.LOADED
-    assert "sber-mqtt-bridge" in ha.data[DATA_PANELS]
+    assert "frontend" not in ha.config.components
+    assert "sberstack_ui" not in ha.config.components
     assert await ha.config_entries.async_unload(entry.entry_id)
 
     # The broker answers after setup gave up: that session must not stay open.
@@ -257,8 +255,8 @@ async def test_ha_starting_without_network_retries_once_started(
     assert bridge.connection_error is None
 
 
-@pytest.mark.parametrize("surface", ["panel", "options"])
-async def test_trusting_certificate_recovers_same_entry_from_offline_panel(ha, monkeypatch, surface) -> None:
+@pytest.mark.parametrize("surface", ["api", "options"])
+async def test_trusting_certificate_recovers_same_entry_from_offline_api(ha, monkeypatch, surface) -> None:
     """Exercise setup → certificate review → trust → reconnect without deleting the entry."""
     from unittest.mock import MagicMock
 
@@ -295,7 +293,7 @@ async def test_trusting_certificate_recovers_same_entry_from_offline_panel(ha, m
     await dispatch(ws_inspect_certificate, ha, connection, {"id": 2})
     assert connection.send_result.call_args.args[1]["certificate"]["fingerprint"] == "AA:BB"
     fake.fail_connects = 0
-    if surface == "panel":
+    if surface == "api":
         await dispatch(ws_trust_certificate, ha, connection, {"id": 3, "fingerprint": "AA:BB"})
     else:
         from test_config_flow_options import _open_advanced_step
@@ -320,7 +318,7 @@ async def test_trusting_certificate_recovers_same_entry_from_offline_panel(ha, m
     assert connection.send_result.call_args.args[1]["connection_error"] is None
 
 
-async def test_tls_setup_error_keeps_local_panel(ha: HomeAssistant, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_tls_setup_error_keeps_local_api(ha: HomeAssistant, monkeypatch: pytest.MonkeyPatch) -> None:
     """A TLS context that cannot be built (e.g. unreadable CA bundle) is retried, not fatal."""
     entry = _exposing_entry(ha)
     fake = FakeMqttClient()

@@ -356,15 +356,7 @@ async def test_reload_triggering_command_keeps_entry_loaded(
     admin: Any,
     entry: MockConfigEntry,
 ) -> None:
-    """A panel action that reloads the entry must not brick the integration.
-
-    Runs *without* the de-duplicating static-path patch, i.e. against
-    production ``async_setup_entry`` exactly as a user's HA runs it.
-    Mutating panel commands (``add_entities``, ``remove_entities``,
-    ``set_override``, ``clear_all``, ``set_entity_links``, ``import``)
-    used to reload the entry and are now applied to the running bridge;
-    either way the panel must survive the first click.
-    """
+    """Changing a category must leave the entry loaded and the API callable."""
     await ok(admin, "set_override", entity_id=LAMP, category="led_strip")
     await hass.async_block_till_done()
 

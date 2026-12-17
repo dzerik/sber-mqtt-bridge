@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import logging
-import pathlib
 from dataclasses import dataclass
 from typing import Any
 
 import aiomqtt
 import voluptuous as vol
-from homeassistant.components.frontend import async_register_built_in_panel, async_remove_panel
-from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -24,7 +21,6 @@ from .custom_capabilities import YAML_CONFIG_KEY, YAML_CONFIG_SCHEMA, parse_yaml
 from .mqtt_errors import is_auth_failure
 from .repairs import async_delete_all_issues
 from .sber_bridge import SETUP_CONNECT_TIMEOUT, SberBridge
-from .sber_protocol import VERSION as INTEGRATION_VERSION
 from .websocket_api import async_setup_websocket_api
 
 _LOGGER = logging.getLogger(__name__)
@@ -77,6 +73,8 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
         True always (YAML config is optional).
     """
     hass.data.setdefault(DOMAIN, {})
+    # Discovery remains available when the entry is unloaded or awaiting reauth.
+    async_setup_websocket_api(hass)
 
     if DOMAIN in config:
         yaml_config = parse_yaml_config(config[DOMAIN])
@@ -119,10 +117,8 @@ def _claim_single_entry(hass: HomeAssistant, entry: SberBridgeConfigEntry) -> No
     The integration supports one config entry (``single_config_entry`` in
     the manifest), but HA only stops *new* entries from being created — an
     installation that already has two keeps both, and HA sets them up side
-    by side.  A second bridge cannot work: the sidebar panel and every
-    WebSocket command are bound to one entry, so the second setup used to
-    retry forever and unloading either entry took the panel away from the
-    other.  The first entry to set up claims the bridge; any other one fails
+    by side. WebSocket commands operate on a single entry. The first
+    entry to set up claims the bridge and any other one fails
     with a permanent, explained setup error instead.
 
     The claim is taken synchronously, before any ``await``, so two entries
@@ -219,7 +215,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SberBridgeConfigEntry) -
 
     Check the broker with a bounded attempt and reuse a successful session.
     Network, TLS and timeout failures still allow local management to load:
-    the panel must be available to repair the connection (issue #72).
+    the local API must be available to repair the connection (issue #72).
     The bridge retries in the background. Refused credentials still raise
     ConfigEntryAuthFailed so HA starts reauthentication.
 
@@ -240,7 +236,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SberBridgeConfigEntry) -
         ConfigEntryError: Another config entry of this integration already
             runs the bridge (see :func:`_claim_single_entry`).
         ConfigEntryAuthFailed: The broker refused the login or password.
-        ConfigEntryNotReady: Frontend/WebSocket registration failed; the bridge is stopped
+        ConfigEntryNotReady: Platform or listener setup failed; the bridge is stopped
             first and HA retries the whole setup.
     """
     _claim_single_entry(hass, entry)
@@ -266,55 +262,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: SberBridgeConfigEntry) -
     try:
         entry.runtime_data = SberBridgeData(bridge=bridge)
 
-        # Register WebSocket API (idempotent — skips if already registered)
-        async_setup_websocket_api(hass)
-
         # Another HA → Sber bridge next to this one is invisible from the
         # bridge's own traffic; surface it as a Repairs issue (issue #63).
         entry.async_on_unload(async_track_conflicts(hass, entry))
 
         # The bridge's own diagnostic entities (connection, errors).
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
-        # Register frontend panel (static path + sidebar entry).
-        #
-        # The static path is registered ONCE per HA instance, not per entry
-        # setup: aiohttp freezes its router as soon as the HTTP server is
-        # running, so a second registration during a reload raises
-        # RuntimeError -> ConfigEntryNotReady and the entry never comes back.
-        # Every mutating panel command reloads the entry, so without this
-        # guard the panel bricked the integration on the first click.
-        # Same marker pattern as async_setup_websocket_api.
-        static_marker = f"{DOMAIN}_panel_static_registered"
-        if not hass.data.get(static_marker):
-            panel_dir = str(pathlib.Path(__file__).parent / "www")
-            await hass.http.async_register_static_paths(
-                [StaticPathConfig("/sber_mqtt_bridge/panel", panel_dir, cache_headers=False)]
-            )
-            hass.data[static_marker] = True
-
-        async_register_built_in_panel(
-            hass,
-            component_name="custom",
-            sidebar_title="Sber Bridge",
-            sidebar_icon="mdi:home-assistant",
-            frontend_url_path="sber-mqtt-bridge",
-            config={
-                "_panel_custom": {
-                    "name": "sber-mqtt-panel",
-                    "module_url": f"/sber_mqtt_bridge/panel/sber-panel.js?v={INTEGRATION_VERSION}",
-                }
-            },
-            # Every WebSocket command of this integration is admin-only
-            # (websocket_api/__init__.py wraps them in require_admin), so a
-            # non-admin would see a panel where every action fails.
-            require_admin=True,
-        )
     except Exception as err:
         _LOGGER.exception("Sber MQTT Bridge setup failed after bridge start, rolling back")
         await bridge.async_stop()
         _release_single_entry(hass, entry)
-        raise ConfigEntryNotReady(f"Sber MQTT Bridge frontend registration failed: {err}") from err
+        raise ConfigEntryNotReady(f"Sber MQTT Bridge platform setup failed: {err}") from err
 
     return True
 
@@ -353,12 +311,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: SberBridgeConfigEntry) 
         # recreated as new; the restarted bridge re-checks them instead.
         # Removal is handled by :func:`async_remove_entry`.
         async_delete_all_issues(hass)
-
-    # Remove panel from sidebar
-    try:
-        async_remove_panel(hass, "sber-mqtt-bridge")
-    except KeyError:
-        _LOGGER.debug("Panel 'sber-mqtt-bridge' already removed")
 
     return True
 

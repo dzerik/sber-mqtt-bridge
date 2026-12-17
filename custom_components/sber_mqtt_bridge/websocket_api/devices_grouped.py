@@ -390,9 +390,7 @@ async def ws_add_ha_device(
         room=(msg.get("room") or "").strip(),
     )
     hass.config_entries.async_update_entry(entry, options=new_options)
-    # Applied to the running bridge rather than by reloading the entry: a
-    # reload would drop the MQTT session and remove the sidebar panel
-    # mid-wizard, kicking the user out of the UI.
+    # Keep MQTT connected throughout an interactive multi-device export.
     apply_entity_changes(get_bridge(hass), f"device {primary_id} added in the panel")
 
     connection.send_result(

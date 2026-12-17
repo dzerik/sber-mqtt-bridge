@@ -296,7 +296,7 @@ class DeviceGroup:
     has no voltage role" — the difference between an empty slot the user
     can fill by hand and a slot that must not be drawn at all.  The panel
     decides on this list rather than on a hardcoded category list
-    (``www/link-roles.js::acceptsEnergyRoles``), so a category that
+    (``ha-sberstack-ui: www/gate/link-roles.js::acceptsEnergyRoles``), so a category that
     starts accepting a role here needs no panel edit."""
 
     def to_dict(self) -> dict:

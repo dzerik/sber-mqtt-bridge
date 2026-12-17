@@ -299,10 +299,6 @@ def changed_option_keys(old: Mapping[str, Any], new: Mapping[str, Any]) -> set[s
 class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
     """Handle options flow for Sber MQTT Bridge.
 
-    Primary device management is done through the sidebar panel.
-    Options Flow is kept as a fallback with a link to the panel
-    and advanced entity selection for users who prefer it.
-
     ``OptionsFlowWithReload`` reloads the entry whenever a save changes the
     options.  Changes a running bridge can take over live are applied by
     :meth:`_async_save_options` before the flow finishes, so the reload
@@ -389,37 +385,20 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
         return category_label(sber_entity.category) if sber_entity else "unknown"
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Show panel link with fallback to advanced options."""
+        """Manage the export or review the current HA-to-Sber mapping."""
         if user_input is not None:
-            mode = user_input.get("action", "panel")
-            if mode == "preview":
+            if user_input["action"] == "preview":
                 return await self.async_step_entity_preview()
-            if mode == "advanced":
-                return await self.async_step_advanced_menu()
-            # Default: just close (user goes to panel)
-            return self.async_create_entry(data=self.config_entry.options)
+            return await self.async_step_advanced_menu()
 
-        exposed_count = len(self.config_entry.options.get(CONF_EXPOSED_ENTITIES, []))
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
                 {
-                    vol.Required("action", default="preview"): SelectSelector(
+                    vol.Required("action", default="advanced"): SelectSelector(
                         SelectSelectorConfig(
-                            options=[
-                                SelectOptionDict(
-                                    value="preview",
-                                    label=f"Entity type preview ({exposed_count})",
-                                ),
-                                SelectOptionDict(
-                                    value="panel",
-                                    label="Open Sber Bridge panel (recommended)",
-                                ),
-                                SelectOptionDict(
-                                    value="advanced",
-                                    label="Advanced entity management (fallback)",
-                                ),
-                            ],
+                            options=["advanced", "preview"],
+                            translation_key="entry_action",
                             mode=SelectSelectorMode.LIST,
                         )
                     ),
@@ -431,7 +410,7 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
         )
 
     async def async_step_advanced_menu(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Show the advanced (panel-less) entity management menu.
+        """Show the export and connection settings menu.
 
         Must exist as a real step: ``async_show_menu`` results are validated
         by ``FlowManager._raise_if_step_does_not_exist``, so returning a menu
@@ -458,8 +437,8 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
     async def async_step_connection_settings(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Change TLS verification even when the entry is not currently loaded.
 
-        Keep a recovery route in the standard HA dialog even when frontend
-        registration fails or the entry has not loaded. The same setting
+        Keep a recovery route in the standard HA dialog even when the entry
+        has not loaded. The same setting
         can be applied live to a loaded, disconnected bridge.
         """
         if user_input is not None:

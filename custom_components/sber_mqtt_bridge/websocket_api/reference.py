@@ -20,7 +20,7 @@ Why a command of its own, and not a field on ``status``:
 * it is **not per-entity** — folding it into ``devices`` would repeat
   the same strings once per device.
 
-The panel fetches it once (``www/feature-labels.js``) and caches it for
+The panel fetches it once (``ha-sberstack-ui: www/gate/feature-labels.js``) and caches it for
 the lifetime of the page.
 """
 

@@ -31,14 +31,16 @@ pytest tests/hacs/ -v -o asyncio_mode=auto
 pytest tests/hacs/ -v -o asyncio_mode=auto --cov=custom_components/sber_mqtt_bridge --cov-report=term-missing
 ```
 
-Проверки мастера используют Chromium с локальными модулями панели и тестовыми ответами WebSocket.
-Для запуска не нужны работающий HA, брокер или доступ к устройствам.
+С версии 2.0 браузерные проверки мастера, правил и диагностики находятся в репозитории
+`ha-sberstack-ui`. Выполните в его корневом каталоге
 
 ```bash
-uv pip install --constraint=.github/workflows/constraints.txt playwright
-python -m playwright install chromium
-python -m pytest -q tests/browser/
+npm ci
+npx playwright install chromium
+node --test tests/gate*.test.mjs
 ```
+
+Тесты подставляют локальные ответы WebSocket. Доступ к устройствам, HA и MQTT не нужен.
 
 ## Линтинг и форматирование
 

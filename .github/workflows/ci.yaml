@@ -48,28 +48,6 @@ jobs:
       - name: Codegen drift check
         run: python tools/codegen.py --check
 
-  wizard:
-    name: Wizard (Chromium)
-    # Playwright 1.58 has no Chromium build for Ubuntu 26.04.
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-      - name: Install browser test dependencies
-        run: |
-          uv pip install --constraint=.github/workflows/constraints.txt pytest playwright
-          python -m playwright install --with-deps chromium
-      - name: Test channel selection
-        run: python -m pytest -q tests/browser/
-
   test:
     name: Test (HA ${{ matrix.ha }})
     runs-on: ubuntu-latest
@@ -152,12 +130,11 @@ jobs:
   required-tests:
     # Preserve the protected branch's required status name across matrix changes.
     name: Test (Python 3.14)
-    needs: [test, wizard]
+    needs: [test]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require both HA versions and the browser suite
+      - name: Require both HA versions
         env:
           HA_RESULT: ${{ needs.test.result }}
-          BROWSER_RESULT: ${{ needs.wizard.result }}
-        run: test "$HA_RESULT" = success && test "$BROWSER_RESULT" = success
+        run: test "$HA_RESULT" = success

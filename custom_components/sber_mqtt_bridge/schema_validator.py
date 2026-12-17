@@ -381,9 +381,8 @@ class ValidationIssue:
 
     ``description`` is the English sentence, kept for everything that has
     no translation catalogue — logs, diagnostics dumps, test failures.
-    The panel renders ``message_key`` / ``message_args`` through the
-    integration's own ``config_panel`` strings instead, so a Russian user
-    reads Russian and an English one English; see
+    SberStack UI renders ``message_key`` and ``message_args`` using the
+    user's language. For the source templates see
     :data:`VALIDATION_MESSAGES`.
     """
 
@@ -396,7 +395,7 @@ class ValidationIssue:
     description: str
     details: dict[str, Any]
     message_key: str = ""
-    """Key under ``config_panel.validation_issue`` naming the sentence."""
+    """Key under ``validation_issue`` in the SberStack UI bridge catalogue."""
 
     message_args: dict[str, str] = field(default_factory=dict)
     """Ready-to-render placeholder values, identical in every language."""
@@ -577,14 +576,9 @@ VALIDATION_MESSAGES: dict[str, str] = {
 }
 """Message key → English sentence, with ``{name}`` placeholders.
 
-The one source of the English wording.  The panel does not render these
-strings: it looks the same keys up in ``config_panel.validation_issue``
-of the integration's translations, so the text follows the user's Home
-Assistant language instead of being frozen in Python (the panel itself
-has been fully localized since v1.36.0).  ``translations/en.json`` must
-therefore repeat this table verbatim, which
-``test_validation_messages_are_localized.py`` enforces key by key,
-placeholder by placeholder.
+SberStack UI ships the localized templates separately. Changes to a
+message key or its placeholder names must be reflected in the matching
+``validation_issue`` translations in ``www/gate/localize.js``.
 
 Placeholder values are pre-formatted strings built at the call site
 (numbers through ``:g``, lists joined with ", "), so every language

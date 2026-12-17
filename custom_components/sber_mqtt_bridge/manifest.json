@@ -3,7 +3,7 @@
   "name": "Sber Smart Home MQTT Bridge",
   "codeowners": ["@dzerik"],
   "config_flow": true,
-  "dependencies": ["frontend", "http"],
+  "dependencies": ["websocket_api"],
   "documentation": "https://github.com/dzerik/sber-mqtt-bridge",
   "integration_type": "service",
   "iot_class": "cloud_push",
@@ -12,5 +12,5 @@
   "quality_scale": "silver",
   "requirements": ["aiomqtt>=2.0,<3.0", "pydantic>=2.0,<3.0"],
   "single_config_entry": true,
-  "version": "1.65.0"
+  "version": "2.0.0"
 }
