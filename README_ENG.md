@@ -12,7 +12,7 @@
 **[Документация на русском / Russian documentation](README.md)** | **[Documentation (GitHub Pages)](https://dzerik.github.io/sber-mqtt-bridge/)**
 
 > [!IMPORTANT]
-> **Upgrading to 2.0.** Install **SberStack UI 1.0** for the export wizard, rule editor
+> **Upgrading to 2.0.** Install **[SberStack UI](https://github.com/dzerik/ha-sberstack-ui)** for the export wizard, rule editor
 > and diagnostics. Update bookmarks to `/sberstack/bridge` and `/sberstack/diagnostics/bridge`.
 > The old standalone panel has been removed. Keep your existing bridge entry.
 > Authentication, entity selection, automations and saved export rules work independently of the UI.
@@ -297,7 +297,7 @@ reloading the integration.
 
 ### Bridge Settings (panel "Settings" tab)
 
-**SberStack → Bridge** > **Settings** tab. Values are stored with **Save** and applied to the running
+**SberStack → MQTT Bridge** > **Settings** tab. Values are stored with **Save** and applied to the running
 bridge without reloading the integration; **Reset to Defaults** fills in the defaults (they must be
 saved as well). An out-of-range value rejects the whole request — nothing from it is saved.
 
@@ -421,8 +421,8 @@ Linked entity data (battery level, signal strength, etc.) is included in every S
 
 ### SberStack UI
 
-After installing SberStack UI, administrators can manage exports in **SberStack → Bridge**.
-Use **SberStack → Diagnostics → Bridge** for troubleshooting.
+After installing SberStack UI, administrators can manage exports in **SberStack → MQTT Bridge**.
+Use **SberStack → Diagnostics → MQTT Bridge** for troubleshooting.
 
 | Tab | Description |
 |-----|-------------|
@@ -491,7 +491,7 @@ After entities are exposed:
 
 ### Debugging with SberStack UI
 
-Open **SberStack → Diagnostics → Bridge** to inspect MQTT messages without restarting HA.
+Open **SberStack → Diagnostics → MQTT Bridge** to inspect MQTT messages without restarting HA.
 - **Raw Config** — full device configuration in the JSON format sent to Sber
 - **Raw States** — current states of all devices in Sber format
 - **MQTT Log** — real-time log of MQTT messages (incoming and outgoing)
@@ -537,7 +537,7 @@ so the devices stay in the Sber Smart Home app: they no longer update or respond
 them removed automatically, clear the list **before** deleting the entry, while the bridge is
 connected:
 
-1. Delete the devices in the **SberStack → Bridge** table, or open **Configure** >
+1. Delete the devices in the **SberStack → MQTT Bridge** table, or open **Configure** >
    **Export and connection** > **Entity selection** > **Remove all entities from Sber**.
 2. The bridge publishes a config without devices, and the cloud removes them from the app.
 3. Check that the devices are gone from the app, then continue with the next step.

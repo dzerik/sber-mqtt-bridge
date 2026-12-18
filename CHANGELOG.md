@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1b1] - 2026-12-18
+
+### Changed
+
+- Управление экспортом, связями и правилами перенесено в раздел MQTT Bridge панели SberStack UI. Настройки подключения и экспорта доступны и через Home Assistant. Перед обновлением сделайте резервную копию HA и сохраните существующую запись интеграции.
+
 ## [2.0.0] - 2026-12-17
 
 ### Changed
