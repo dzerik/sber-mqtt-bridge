@@ -862,15 +862,42 @@ class ClimateEntity(BaseEntity):
 
     def _heating_command_temperature(self, value: dict) -> float | None:
         """Accept exact HA setpoints without widening Sber's published INTEGER model."""
-        # Some clients offer half-degree buttons (#92). Never infer a scale
-        # from a large integer or guess which of two conflicting fields wins.
-        is_float = "float_value" in value
-        if is_float == ("integer_value" in value):
+        # Real Sber Cloud ``down/commands`` payloads serialize both
+        # ``integer_value`` and ``float_value`` together (#101), e.g.:
+        # - ``{"type": "INTEGER", "float_value": 27, "integer_value": "27"}``
+        # - ``{"type": "INTEGER", "float_value": 25.5, "integer_value": "25"}`` (#92)
+        # - unused protobuf wire field set to 0 alongside the active value.
+        # Still reject mismatched types, scaled integers, and conflicting pairs.
+        has_float = "float_value" in value
+        has_int = "integer_value" in value
+        if not has_float and not has_int:
             return None
-        kind = "FLOAT" if is_float else "INTEGER"
-        if value.get("type", kind) != kind:
-            return None
-        temp = _safe_float_parser(value["float_value" if is_float else "integer_value"])
+
+        val_type = value.get("type")
+        if has_float and not has_int:
+            if val_type not in (None, "FLOAT"):
+                return None
+            temp = _safe_float_parser(value["float_value"])
+        elif has_int and not has_float:
+            if val_type not in (None, "INTEGER"):
+                return None
+            temp = _safe_float_parser(value["integer_value"])
+        else:
+            if val_type not in (None, "INTEGER", "FLOAT"):
+                return None
+            f_val = _safe_float_parser(value["float_value"])
+            i_val = _safe_float_parser(value["integer_value"])
+            if f_val is None or i_val is None:
+                return None
+            if f_val == i_val:
+                temp = f_val
+            elif val_type == "INTEGER" and f_val == 0.0:
+                temp = i_val
+            elif (val_type == "FLOAT" and i_val == 0.0) or (math.trunc(f_val) == i_val and i_val.is_integer()):
+                temp = f_val
+            else:
+                return None
+
         if temp is None or not self._on_heating_grid(temp) or self._temp_set_grid() is None:
             return None
         bounds = documented_bounds(self.category, "hvac_temp_set")
