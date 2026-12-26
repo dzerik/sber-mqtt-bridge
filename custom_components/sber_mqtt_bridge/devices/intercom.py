@@ -122,6 +122,8 @@ class IntercomEntity(OnOffEntity):
         domain = self.get_entity_domain()
         if domain == "lock":
             return [self._build_service_call("lock", "unlock", self.entity_id)]
+        if domain == "button":
+            return [self._build_service_call("button", "press", self.entity_id)]
         return [self._build_on_off_service_call(self.entity_id, domain, True)]
 
     def _cmd_reject_call(self, value: dict) -> list[CommandResult]:
