@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from salute_c2c_spec.sber_models import make_bool_value, make_enum_value, make_state
+from salute_mapper.c2c_controls import map_event_type as map_event_type
 
 from ..sber_constants import SberFeature
-from ..sber_models import make_bool_value, make_enum_value, make_state
 from .base_entity import NO_SNAPSHOT, BaseEntity, NoSnapshot
 
 _LOGGER = logging.getLogger(__name__)
@@ -17,48 +18,6 @@ SCENARIO_BUTTON_CATEGORY = "scenario_button"
 
 EVENT_DOMAIN = "event"
 """HA domain whose entities report presses as ``event_type`` attribute changes."""
-
-_IGNORED_EVENT_MARKERS: tuple[str, ...] = ("release", "triple", "quadruple", "many")
-"""``event_type`` substrings with no Sber counterpart.
-
-Releases follow a hold that was already reported as ``long_press``;
-triple / multi presses have no value in the Sber ``button_event`` enum.
-Checked first so ``remote_button_triple_press`` does not fall through
-to the generic ``press`` → ``click`` rule.
-"""
-
-_EVENT_TYPE_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("hold", "long"), "long_press"),
-    (("double",), "double_click"),
-    (("single", "click", "short", "press", "toggle"), "click"),
-)
-"""Ordered ``(substrings, sber_value)`` rules; the first matching rule wins.
-
-Covers the common naming schemes: Zigbee2MQTT (``single`` / ``double`` /
-``hold``), ZHA (``remote_button_short_press``) and Hue (``initial_press``,
-``long_press``).
-"""
-
-
-def map_event_type(event_type: str | None) -> str | None:
-    """Map a HA ``event_type`` to a Sber ``button_event`` value.
-
-    Args:
-        event_type: Value of the HA event entity's ``event_type`` attribute.
-
-    Returns:
-        ``click``, ``double_click`` or ``long_press``, or ``None`` when the
-        event has no Sber counterpart and must not be reported.
-    """
-    if not event_type:
-        return None
-    lowered = event_type.lower()
-    if any(marker in lowered for marker in _IGNORED_EVENT_MARKERS):
-        return None
-    for markers, sber_value in _EVENT_TYPE_RULES:
-        if any(marker in lowered for marker in markers):
-            return sber_value
-    return None
 
 
 class ScenarioButtonEntity(BaseEntity):

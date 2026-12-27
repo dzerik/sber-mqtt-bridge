@@ -14,8 +14,9 @@ the Sber app.
 
 from __future__ import annotations
 
+from salute_c2c_spec.sber_models import make_bool_value, make_state
+
 from ..sber_constants import SberFeature
-from ..sber_models import make_bool_value, make_state
 
 
 class TamperAlarmMuteMixin:

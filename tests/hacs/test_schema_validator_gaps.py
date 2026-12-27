@@ -20,12 +20,13 @@ from __future__ import annotations
 
 import json
 
-from custom_components.sber_mqtt_bridge import schema_validator
-from custom_components.sber_mqtt_bridge._generated import (
+from salute_c2c_spec._generated import (
     COMMAND_ONLY_FEATURES,
     EVENT_ONLY_FEATURES,
     STATE_BEARING_FEATURES,
 )
+
+from custom_components.sber_mqtt_bridge import schema_validator
 from custom_components.sber_mqtt_bridge.devices.light import LightEntity
 from custom_components.sber_mqtt_bridge.schema_validator import (
     EVENT_SHAPED_STATE_FEATURES,

@@ -23,11 +23,6 @@ class HvacHeaterEntity(ClimateEntity):
     hvac_thermostat_mode, on_off, online, temperature. No swing, no work mode.
     """
 
-    _supports_fan = True
-    _supports_swing = False
-    _supports_work_mode = False
-    _supports_thermostat_mode = True
-
     def __init__(self, entity_data: dict) -> None:
         """Initialize HVAC heater entity.
 

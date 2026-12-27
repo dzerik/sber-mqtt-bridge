@@ -8,9 +8,15 @@
   "integration_type": "service",
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/dzerik/sber-mqtt-bridge/issues",
-  "loggers": ["aiomqtt"],
+  "loggers": ["aiomqtt", "salute_mapper", "salute_mqtt_client"],
   "quality_scale": "silver",
-  "requirements": ["aiomqtt>=2.0,<3.0", "pydantic>=2.0,<3.0"],
+  "requirements": [
+    "aiomqtt>=2.0,<3.0",
+    "pydantic>=2.0,<3.0",
+    "salute-c2c-spec==0.2.5",
+    "salute-mapper==1.4.2",
+    "salute-mqtt-client==0.3.8"
+  ],
   "single_config_entry": true,
-  "version": "2.0.1b1"
+  "version": "2.1.0b24"
 }

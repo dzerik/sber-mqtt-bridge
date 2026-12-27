@@ -16,8 +16,7 @@ import json
 
 import pytest
 from pydantic import ValidationError
-
-from custom_components.sber_mqtt_bridge.sber_models import (
+from salute_c2c_spec.sber_models import (
     CATEGORY_REQUIRED_FEATURES,
     SberAllowedEnumValues,
     SberAllowedFloatValues,

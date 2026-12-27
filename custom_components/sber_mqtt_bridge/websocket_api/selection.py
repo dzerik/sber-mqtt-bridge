@@ -16,9 +16,9 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
 
 from ..const import CONF_ENTITY_TYPE_OVERRIDES, CONF_EXPOSED_ENTITIES, CONF_LABEL_RULES
-from ..device_grouper import CROSS_DEVICE_EXCLUDED_ROLES, effective_device_class, pick_role_match
-from ..devices.base_entity import BaseEntity, resolve_link_role
+from ..devices.base_entity import BaseEntity
 from ..entity_selection import SelectionCatalog
+from ..linking import LinkIndex
 from ..sber_entity_map import SUPPORTED_DOMAINS, build_probe_entity
 from ._common import WS_ENTITY_ID, requires_entry
 from .entities import add_entities
@@ -30,58 +30,22 @@ def _revision(item: er.RegistryEntry, values: dict[str, Any]) -> str:
     return hashlib.sha256(version.encode()).hexdigest()
 
 
-class _Companions:
-    """Index unused readings once per snapshot, including non-exportable battery and energy sensors."""
-
-    def __init__(self) -> None:
-        self.rows: dict[str, dict[str, Any]] = {}
-        self._native: dict[tuple[str, str], list[er.RegistryEntry]] = {}
-        self._devices: dict[str, set[str]] = {}
-
-    def add(self, item: er.RegistryEntry, role: str, display: dict[str, Any]) -> None:
-        """Index an enabled reading with its HA device and resolved role."""
-        if not item.device_id:
-            return
-        candidate = {**display, "role": role}
-        candidate["revision"] = _revision(item, candidate)
-        self.rows[item.entity_id] = candidate
-        self._native.setdefault((item.device_id, role), []).append(item)
-        self._devices.setdefault(role, set()).add(item.device_id)
-
-    def slots(self, item: er.RegistryEntry, probe: BaseEntity) -> dict[str, Any]:
-        """Offer native readings first, with external choices only when the category allows them.
-
-        Args:
-            item: The exact primary channel, including its device ID.
-            probe: Actual automatic or overridden entity class used by the loader.
-
-        Returns:
-            Each available or required role with an unambiguous native suggestion, if any.
-        """
-        slots = {}
-        for accepted in probe.LINKABLE_ROLES:
-            role = accepted.role
-            siblings = self._native.get((item.device_id or "", role), [])
-            candidates = [s for s in siblings if s.entity_id != item.entity_id]
-            required = role in probe.REQUIRED_LINK_ROLES
-            origins = self._devices.get(role)
-            external = bool(
-                item.device_id
-                and not candidates
-                and role not in CROSS_DEVICE_EXCLUDED_ROLES
-                and origins
-                and (len(origins) > 1 or item.device_id not in origins)
-            )
-            if not (candidates or required or external):
-                continue
-            chosen = pick_role_match(item.entity_id, candidates)
+def _link_slots(index: LinkIndex, item: er.RegistryEntry, probe: BaseEntity) -> dict[str, Any]:
+    """Describe available readings and mandatory roles in the panel's existing format."""
+    slots = {}
+    for accepted in probe.LINKABLE_ROLES:
+        role = accepted.role
+        required = role in probe.REQUIRED_LINK_ROLES
+        choice = index.choice(item.entity_id, item.device_id, role)
+        if choice.native or required or choice.external:
             slots[role] = {
-                "native": [s.entity_id for s in candidates],
-                "suggested": chosen.entity_id if chosen else None,
-                "external": external,
+                "native": choice.native,
+                "suggested": choice.suggested,
+                "suggestion_reason": choice.reason,
+                "external": choice.external,
                 "required": required,
             }
-        return slots
+    return slots
 
 
 def _selection(hass: HomeAssistant, entry: ConfigEntry, requested: set[str] | None = None) -> dict[str, Any]:
@@ -103,18 +67,20 @@ def _selection(hass: HomeAssistant, entry: ConfigEntry, requested: set[str] | No
     areas = ar.async_get(hass)
     labels = lr.async_get(hass)
     names: dict[str, str] = {}
-    companions = _Companions()
+    companions: dict[str, dict[str, Any]] = {}
+    index = LinkIndex()
     channels = []
     primaries = []
     for item in catalog.entries:
         eid = item.entity_id
         if eid in exposed:
+            index.add(item, available=False)
             continue
-        role = resolve_link_role(item.domain, effective_device_class(item))
+        device = devices.async_get(item.device_id) if item.device_id else None
+        role = index.add(item, available=device is not None)
         primary = item.domain in SUPPORTED_DOMAINS and (requested is None or eid in requested)
         if not primary and not role:
             continue
-        device = devices.async_get(item.device_id) if item.device_id else None
         area_id = item.area_id or (device.area_id if device else None)
         area = areas.async_get_area(area_id) if area_id else None
         state = hass.states.get(eid)
@@ -125,7 +91,9 @@ def _selection(hass: HomeAssistant, entry: ConfigEntry, requested: set[str] | No
             "area": area.name if area else "",
         }
         if role and device:
-            companions.add(item, role, display)
+            candidate = {**display, "role": role}
+            candidate["revision"] = _revision(item, candidate)
+            companions[eid] = candidate
         if not primary:
             continue
         probe = build_probe_entity(item, overrides.get(eid), hass=hass)
@@ -149,13 +117,13 @@ def _selection(hass: HomeAssistant, entry: ConfigEntry, requested: set[str] | No
                 label = labels.async_get_label(label_id)
                 names[label_id] = label.name if label else label_id
         # A renamed/replaced channel or changed parent/label must be reviewed again.
-        row["revision"] = _revision(item, row)
         primaries.append((item, probe, row))
 
     for item, probe, row in primaries:
-        row["link_slots"] = companions.slots(item, probe)
+        row["link_slots"] = _link_slots(index, item, probe)
+        row["revision"] = _revision(item, row)
         channels.append(row)
-    return {"channels": channels, "labels": names, "kept": len(exposed), "companions": companions.rows}
+    return {"channels": channels, "labels": names, "kept": len(exposed), "companions": companions}
 
 
 @websocket_api.websocket_command({"type": "sber_mqtt_bridge/list_selection"})

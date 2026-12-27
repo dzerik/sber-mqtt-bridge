@@ -23,11 +23,6 @@ class HvacRadiatorEntity(ClimateEntity):
     Fan, swing, and work mode features are disabled.
     """
 
-    _supports_fan = False
-    _supports_swing = False
-    _supports_work_mode = False
-    _supports_thermostat_mode = False
-
     def __init__(self, entity_data: dict) -> None:
         """Initialize HVAC radiator entity.
 

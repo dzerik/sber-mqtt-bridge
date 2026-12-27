@@ -9,8 +9,9 @@ import logging
 from collections.abc import Callable
 from typing import ClassVar
 
+from salute_c2c_spec.sber_models import make_bool_value, make_enum_value, make_state
+
 from ..sber_constants import SberFeature
-from ..sber_models import make_bool_value, make_enum_value, make_state
 from .base_entity import AttrSpec, CommandResult, _safe_int_parser
 from .fan_speed_mixin import (
     _SBER_SPEED_TO_PERCENTAGE,

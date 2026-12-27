@@ -75,7 +75,7 @@ def test_coverage_gate_matches_documented_minimum() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     fail_under = pyproject["tool"]["coverage"]["report"]["fail_under"]
 
-    assert fail_under >= 95, "порог покрытия не должен опускаться ниже 95%"
+    assert fail_under >= 97.5, "порог покрытия не должен опускаться ниже 97,5%"
 
 
 def test_release_workflow_is_gated_on_ci() -> None:

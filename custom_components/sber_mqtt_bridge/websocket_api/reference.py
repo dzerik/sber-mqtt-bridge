@@ -6,7 +6,7 @@ goes on the wire and what the documentation, the validator and the logs
 all use.  Those identifiers are unreadable for anyone who has not read
 the C2C reference — and the reference itself already carries a human
 name for every single one of them, scraped into
-:mod:`custom_components.sber_mqtt_bridge._generated.feature_labels`.
+:mod:`salute_c2c_spec._generated.feature_labels`.
 
 This module hands that vocabulary to the panel.
 
@@ -32,8 +32,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
-
-from .._generated.feature_labels import FEATURE_ENUM_LABELS, FEATURE_TITLES_RU
+from salute_c2c_spec._generated.feature_labels import FEATURE_ENUM_LABELS, FEATURE_TITLES_RU
 
 _LOGGER = logging.getLogger(__name__)
 

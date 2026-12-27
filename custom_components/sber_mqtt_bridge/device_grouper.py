@@ -30,13 +30,20 @@ from homeassistant.helpers import entity_registry as er
 
 from .device_info import DeviceRef, device_hardware
 from .devices.base_entity import (
-    ENERGY_LINK_ROLES,
     BaseEntity,
     LinkableRole,
     resolve_link_role,
-    resolve_link_role_for,
 )
 from .entity_selection import SelectionCatalog
+from .linking import (
+    CROSS_DEVICE_EXCLUDED_ROLES,
+    LinkIndex,
+    allows_external,
+    effective_device_class,
+    pick_role_match,
+    select_native_links,
+    shares_channel_prefix,
+)
 from .sber_entity_map import (
     CATEGORY_DOMAIN_MAP,
     CategorySpec,
@@ -48,167 +55,19 @@ from .sber_entity_map import (
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+__all__ = [
+    "CROSS_DEVICE_EXCLUDED_ROLES",
+    "DeviceGroup",
+    "EntityRole",
+    "GroupedEntity",
+    "HaDeviceGrouper",
+    "effective_device_class",
+    "pick_role_match",
+    "select_native_links",
+    "shares_channel_prefix",
+]
+
 _LOGGER = logging.getLogger(__name__)
-
-
-def effective_device_class(entry: er.RegistryEntry) -> str:
-    """Return the device class Home Assistant actually shows for ``entry``.
-
-    HA keeps two values: ``original_device_class`` (what the integration
-    reported) and ``device_class`` (the user's "Show as" override in the
-    entity settings).  The override wins everywhere in HA, so it must win
-    here too — otherwise a user who marks a cover as *Garage* to steer it
-    into the Sber ``gate`` category is silently ignored (issues #50/#51).
-
-    Args:
-        entry: Entity registry entry.
-
-    Returns:
-        The effective device class, or ``""`` when neither is set.
-    """
-    return entry.device_class or entry.original_device_class or ""
-
-
-CROSS_DEVICE_EXCLUDED_ROLES: frozenset[str] = frozenset(role.role for role in ENERGY_LINK_ROLES)
-"""Roles that are never auto-offered from a *different* HA device.
-
-A battery, a thermometer or a reed contact of another device can
-plausibly describe this one — a Zigbee curtain motor whose battery is
-published by a separate node, a room sensor next to a radiator — so the
-wizard offers those as opt-in cross-device candidates.
-
-Electrical readings are the opposite case: a wattmeter belongs to the
-outlet it is wired into and measures nothing else.  Offering every
-metering sensor in the house to every relay would fill each card with
-dozens of wrong candidates (measured: 20 metering sockets turn every
-plain relay's ``linked_compatible`` into 60 rows) and put a neighbour's
-wattmeter into the wizard's energy block, where it looks like a
-suggestion.  Manual linking through the link dialog stays available for
-the rare external-meter setup.
-"""
-
-
-def _object_id(entity_id: str) -> str:
-    """Return the object_id part of ``entity_id`` (``switch.plug`` → ``plug``)."""
-    return entity_id.partition(".")[2]
-
-
-def shares_channel_prefix(primary_entity_id: str, candidate_entity_id: str) -> bool:
-    """Check whether a candidate entity_id names the primary's own channel.
-
-    Multi-gang hardware (power strips, 2/4-channel relays) exposes every
-    channel *and* every per-channel measurement under one HA device, so
-    "same device_id" alone cannot say which power sensor belongs to which
-    outlet.  Integrations that split channels name them consistently —
-    ``switch.strip_l2`` next to ``sensor.strip_l2_power`` — so the
-    primary's object_id being a prefix of the candidate's is the one
-    reliable signal available.
-
-    This is a *tie-break inside a single HA device only*: it is never
-    used to pull in an entity of another device.  Cross-device linking
-    stays strictly opt-in (see :meth:`HaDeviceGrouper._find_cross_device_links`),
-    so a similarly named sensor of a different appliance can never be
-    suggested by name.
-
-    Args:
-        primary_entity_id: Entity id of the primary (Sber) entity.
-        candidate_entity_id: Entity id of a link candidate on the same device.
-
-    Returns:
-        True when the candidate's object_id equals the primary's or
-        starts with it followed by ``_``.
-    """
-    primary_object = _object_id(primary_entity_id)
-    if not primary_object:
-        return False
-    candidate_object = _object_id(candidate_entity_id)
-    return candidate_object == primary_object or candidate_object.startswith(f"{primary_object}_")
-
-
-def pick_role_match(
-    primary_entity_id: str,
-    candidates: list[er.RegistryEntry],
-) -> er.RegistryEntry | None:
-    """Choose the single candidate to auto-suggest for one link role.
-
-    A role holds exactly one entity, so when a device offers several
-    candidates for the same role (per-channel power sensors, a second
-    temperature probe) picking "the first one the registry yields" is a
-    coin flip that silently publishes a neighbouring channel's readings
-    to Sber.  Guessing is refused instead: the extra candidates are still
-    offered in the wizard, just unchecked, and the user decides.
-
-    Args:
-        primary_entity_id: Entity id of the primary entity.
-        candidates: Entities of the *same HA device* that resolve to one
-            and the same link role.
-
-    Returns:
-        The candidate to preselect, or ``None`` when the choice is
-        ambiguous.
-    """
-    if not candidates:
-        return None
-    if len(candidates) == 1:
-        return candidates[0]
-    same_channel = [entry for entry in candidates if shares_channel_prefix(primary_entity_id, entry.entity_id)]
-    if len(same_channel) == 1:
-        return same_channel[0]
-    return None
-
-
-def group_candidates_by_role(
-    entries: list[er.RegistryEntry],
-    accepted_roles: tuple[LinkableRole, ...],
-) -> dict[str, list[er.RegistryEntry]]:
-    """Bucket entities by the link role they fill for a given primary.
-
-    Args:
-        entries: Candidate registry entries (siblings of the primary).
-        accepted_roles: ``LINKABLE_ROLES`` declared by the primary's Sber
-            device class.  The role names are never hardcoded here, so a
-            role added to a device class is picked up automatically.
-
-    Returns:
-        Mapping ``role name → candidates``, in registry order.  Entities
-        matching no accepted role are omitted.
-    """
-    by_role: dict[str, list[er.RegistryEntry]] = {}
-    for entry in entries:
-        role = resolve_link_role_for(accepted_roles, entry.domain, effective_device_class(entry))
-        if role:
-            by_role.setdefault(role, []).append(entry)
-    return by_role
-
-
-def select_native_links(
-    *,
-    primary_entity_id: str,
-    siblings: list[er.RegistryEntry],
-    accepted_roles: tuple[LinkableRole, ...],
-) -> dict[str, str]:
-    """Pick one sibling per link role for a primary entity.
-
-    Single source of truth shared by the wizard (which turns the result
-    into preselected checkboxes) and ``auto_link_all`` (which writes it
-    straight into ``entry.options``), so the two can never disagree about
-    which sensor belongs to which socket.
-
-    Args:
-        primary_entity_id: Entity id of the primary entity.
-        siblings: Entities of the same HA device, primary excluded.
-        accepted_roles: ``LINKABLE_ROLES`` of the primary's device class.
-
-    Returns:
-        Mapping ``role name → entity_id``.  Roles whose candidate set is
-        ambiguous are left out rather than guessed.
-    """
-    resolved: dict[str, str] = {}
-    for role, candidates in group_candidates_by_role(siblings, accepted_roles).items():
-        chosen = pick_role_match(primary_entity_id, candidates)
-        if chosen is not None:
-            resolved[role] = chosen.entity_id
-    return resolved
 
 
 class EntityRole(StrEnum):
@@ -288,6 +147,8 @@ class DeviceGroup:
     linked_compatible: list[GroupedEntity] = field(default_factory=list)
     unsupported: list[GroupedEntity] = field(default_factory=list)
     already_exposed: bool = False
+    link_suggestions: dict[str, list[str]] = field(default_factory=dict)
+    """Suggested reading IDs per primary on a multi-channel device."""
     accepted_roles: list[str] = field(default_factory=list)
     """Every link role the primary's Sber class accepts, filled or not.
 
@@ -315,6 +176,7 @@ class DeviceGroup:
             "linked_compatible": [entity.to_dict() for entity in self.linked_compatible],
             "unsupported": [entity.to_dict() for entity in self.unsupported],
             "accepted_roles": list(self.accepted_roles),
+            **({"link_suggestions": self.link_suggestions} if self.link_suggestions else {}),
         }
 
 
@@ -533,7 +395,17 @@ class HaDeviceGrouper:
             if entry.entity_id not in alternative_ids
             and not (entry.entity_id in self._exposed and spec.matches(entry.domain, effective_device_class(entry)))
         ]
+        # Include every output in channel detection, even hidden alternatives
+        # and already exported channels. Only unused readings can be selected.
+        links = LinkIndex()
+        for entry in device_entries:
+            links.add(entry, available=entry.entity_id not in self._exposed and entry.entity_id not in alternative_ids)
+        suggestions = {
+            channel.entity_id: list(links.select(channel.entity_id, device.id, accepted_roles).values())
+            for channel in (primary_entry, *alternative_entries)
+        }
         linked_native, unsupported = self._classify_native_siblings(
+            preselected_ids=set(suggestions[primary_entry.entity_id]),
             device_entries=sibling_pool,
             primary_entity_id=primary_entry.entity_id,
             device=device,
@@ -572,6 +444,7 @@ class HaDeviceGrouper:
             identifiers=sorted(device.identifiers or set()),
             primary=primary,
             primary_alternatives=alternatives,
+            link_suggestions=suggestions if alternatives else {},
             linked_native=linked_native,
             linked_compatible=linked_compatible,
             unsupported=unsupported,
@@ -664,6 +537,7 @@ class HaDeviceGrouper:
     def _classify_native_siblings(
         self,
         *,
+        preselected_ids: set[str],
         device_entries: list[er.RegistryEntry],
         primary_entity_id: str,
         device: DeviceRef,
@@ -676,7 +550,7 @@ class HaDeviceGrouper:
         checking both per-channel power sensors of a power strip would
         make ``add_ha_device`` fail with ``role_conflict`` — and silently
         checking whichever came first would publish the neighbouring
-        socket's watts.  :func:`select_native_links` decides, and refuses
+        socket's watts.  :class:`LinkIndex` decides, and refuses
         to guess when the candidates are indistinguishable.
         """
         linked: list[GroupedEntity] = []
@@ -684,13 +558,6 @@ class HaDeviceGrouper:
         accepted_role_names = {role.role for role in accepted_roles}
 
         siblings = [entry for entry in device_entries if entry.entity_id != primary_entity_id]
-        preselected_ids = set(
-            select_native_links(
-                primary_entity_id=primary_entity_id,
-                siblings=siblings,
-                accepted_roles=accepted_roles,
-            ).values()
-        )
 
         for entry in siblings:
             dc = effective_device_class(entry)
@@ -764,7 +631,7 @@ class HaDeviceGrouper:
         accepted_role_names = {
             role.role
             for role in accepted_roles
-            if role.role not in already_used_roles and role.role not in CROSS_DEVICE_EXCLUDED_ROLES
+            if allows_external(role.role, has_native=role.role in already_used_roles)
         }
         if not accepted_role_names:
             return []

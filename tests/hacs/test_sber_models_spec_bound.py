@@ -16,14 +16,13 @@ from __future__ import annotations
 
 import pytest
 from pydantic import ValidationError
-
-from custom_components.sber_mqtt_bridge._generated.protocol_limits import (
+from salute_c2c_spec._generated.protocol_limits import (
     PARTNER_META_MAX_CHARS as SPEC_PARTNER_META_MAX_CHARS,
 )
-from custom_components.sber_mqtt_bridge._generated.value_envelope import (
+from salute_c2c_spec._generated.value_envelope import (
     COLOUR_COMPONENT_RANGES as SPEC_COLOUR_COMPONENT_RANGES,
 )
-from custom_components.sber_mqtt_bridge.sber_models import (
+from salute_c2c_spec.sber_models import (
     COLOUR_COMPONENT_RANGES,
     PARTNER_META_MAX_CHARS,
     SberColourValue,

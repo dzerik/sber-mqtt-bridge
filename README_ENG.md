@@ -1,5 +1,10 @@
 # Sber Smart Home ⟷ Home Assistant MQTT Bridge
 
+> [!WARNING]
+> **Beta after a major refactor.** We moved the integrations to shared libraries. Expect the occasional spectacular bug 🙂
+>
+> Back up Home Assistant before updating. If something goes wrong, [open an issue](https://github.com/dzerik/sber-mqtt-bridge/issues/new). Include your HA and integration versions, steps to reproduce, and a log excerpt with personal data and tokens removed.
+
 [![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz)
 [![GitHub Release](https://img.shields.io/github/v/release/dzerik/sber-mqtt-bridge)](https://github.com/dzerik/sber-mqtt-bridge/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.txt)
@@ -92,7 +97,7 @@ The bridge polls nothing — every update is pushed:
 - Persist redefinitions -- Sber app renames/rooms survive HA restart
 - Auto re-publish config when Sber asks about unknown entities
 - Pydantic protocol validation -- strict typing for Sber JSON messages
-- **Automatic Sber spec drift detection** -- weekly CI scraper pulls canonical schemas from `developers.sber.ru`, diffs against our models, opens a PR on divergence (see `tools/fetch_sber_schemas.py`, `tools/codegen.py`)
+- Home Assistant needs access to PyPI when installing or updating the integration through HACS. It installs the Sber reference tables (`salute-c2c-spec`), device mappings (`salute-mapper`) and MQTT client (`salute-mqtt-client`). The bridge keeps your existing settings and links.
 - **Runtime feature-type validation** -- a `FEATURE_TYPES` dict generated from Sber docs catches mismatches (e.g. PIR sent as BOOL instead of ENUM) before any MQTT publish
 - **Obligatory-feature validation (✔︎ markers)** -- `CATEGORY_OBLIGATORY_FEATURES` is auto-built from Sber's "Available device functions" table and guarantees each device emits the full mandatory feature set (e.g. a `valve` missing `open_percentage` is caught before publish)
 - Connection health monitoring and diagnostics

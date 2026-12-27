@@ -584,3 +584,121 @@ class TestAutoLinkAll:
         links = await _auto_link(hass, entity_reg, exposed, {})
 
         assert links == {"switch.shellyplug_relay_0": {"power": "sensor.shellyplug_power"}}
+
+
+def _strip_with_one_meter(meter: str, *, reverse: bool = False):
+    """Two independent outlets with one reading in the HA registry."""
+    channels = ("switch.strip_l1", "switch.strip_l10")
+    entities = [_make_entity(eid, device_id="strip_dev", original_device_class="outlet") for eid in channels]
+    entities.append(_make_entity(meter, device_id="strip_dev", original_device_class="power"))
+    return [_make_device("strip_dev", name="Strip")], entities[::-1] if reverse else entities
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+async def test_named_meter_remains_available_to_its_own_channel(hass, mock_registries, reverse):
+    """Keep the one matching reading available even if it is last in the registry."""
+    entity_reg, device_reg = mock_registries
+    _load(entity_reg, device_reg, *_strip_with_one_meter("sensor.strip_l10_power", reverse=reverse))
+    result = await _suggest(hass, "switch.strip_l10")
+    assert [row["entity_id"] for row in result["candidates"] if row["preselected"]] == ["sensor.strip_l10_power"]
+    primary = "switch.strip_l10"
+    exposed = {primary: SocketEntity({"entity_id": primary, "original_device_class": "outlet"})}
+    assert await _auto_link(hass, entity_reg, exposed, {}) == {primary: {"power": "sensor.strip_l10_power"}}
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+async def test_only_neighbour_meter_stays_manual_for_other_channel(hass, mock_registries, reverse):
+    """The one reading belongs to L10, independent of registry and export order."""
+    entity_reg, device_reg = mock_registries
+    meter = "sensor.strip_l10_power"
+    devices, entries = _strip_with_one_meter(meter, reverse=reverse)
+    _load(entity_reg, device_reg, devices, entries)
+    exposed = {
+        e.entity_id: SocketEntity({"entity_id": e.entity_id, "original_device_class": "outlet"})
+        for e in entries
+        if e.domain == "switch"
+    }
+    links = await _auto_link(hass, entity_reg, exposed, {})
+    assert links == {"switch.strip_l10": {"power": meter}}
+    result = await _suggest(hass, "switch.strip_l1")
+    assert [(row["entity_id"], row["preselected"]) for row in result["candidates"]] == [(meter, False)]
+    group = HaDeviceGrouper(hass).list_for_category("socket")[0].to_dict()
+    assert group["link_suggestions"] == {"switch.strip_l1": [], "switch.strip_l10": [meter]}
+
+
+@pytest.mark.parametrize("role", ["power", "voltage", "current"])
+async def test_shared_meter_does_not_get_assigned_by_registry_order(hass, mock_registries, role):
+    entity_reg, device_reg = mock_registries
+    meter = f"sensor.strip_{role}"
+    devices, entries = _strip_with_one_meter(meter)
+    entries[-1].original_device_class = role
+    _load(entity_reg, device_reg, devices, entries)
+    primary = "switch.strip_l1"
+    exposed = {primary: SocketEntity({"entity_id": primary, "original_device_class": "outlet"})}
+    assert await _auto_link(hass, entity_reg, exposed, {}) == {}
+    group = HaDeviceGrouper(hass, exposed_ids={"switch.strip_l10"}).list_for_category("socket")[0]
+    assert _preselected(group, role) == []
+    assert [row.entity_id for row in group.linked_native] == [meter]
+
+
+async def test_known_other_number_even_without_the_other_switch(hass, mock_registries):
+    entity_reg, device_reg = mock_registries
+    devices, entries = _strip_with_one_meter("sensor.strip_l10_power")
+    _load(entity_reg, device_reg, devices, [entries[0], entries[-1]])
+    primary = "switch.strip_l1"
+    exposed = {primary: SocketEntity({"entity_id": primary, "original_device_class": "outlet"})}
+    assert await _auto_link(hass, entity_reg, exposed, {}) == {}
+
+
+async def test_auto_link_preserves_manual_owner_of_matching_meter(hass, mock_registries):
+    entity_reg, device_reg = mock_registries
+    meter = "sensor.strip_l10_power"
+    _load(entity_reg, device_reg, *_strip_with_one_meter(meter))
+    exposed = {
+        eid: SocketEntity({"entity_id": eid, "original_device_class": "outlet"})
+        for eid in ("switch.strip_l1", "switch.strip_l10")
+    }
+    saved = {"switch.strip_l1": {"power": meter}}
+    assert await _auto_link(hass, entity_reg, exposed, {CONF_ENTITY_LINKS: saved}) == {}
+    hass.config_entries.async_update_entry.assert_not_called()
+    result = await _suggest(hass, "switch.strip_l10", existing_links=saved)
+    assert not any(row["preselected"] for row in result["candidates"])
+
+
+def test_public_link_helpers_keep_the_channel_boundary():
+    """The original single-group entry point remains available to other Bridge callers."""
+    from custom_components.sber_mqtt_bridge.device_grouper import pick_role_match, select_native_links
+
+    _, entries = _strip_with_one_meter("sensor.strip_l10_power")
+    meter = entries[-1]
+    assert pick_role_match("switch.strip_l1", [meter]) is None
+    assert pick_role_match("switch.strip_l10", [meter]) is meter
+    unrelated = _make_entity("sensor.other_power", device_id="other", original_device_class="power")
+    assert (
+        select_native_links(
+            primary_entity_id="switch.strip_l10",
+            siblings=[meter, unrelated],
+            accepted_roles=SocketEntity.LINKABLE_ROLES,
+        )
+        == {}
+    )
+    assert select_native_links(
+        primary_entity_id="switch.strip_l10", siblings=[meter], accepted_roles=SocketEntity.LINKABLE_ROLES
+    ) == {"power": "sensor.strip_l10_power"}
+
+
+async def test_common_prefix_does_not_claim_a_more_specific_channel(hass, mock_registries):
+    """pump is a prefix of pump_second, but the meter explicitly names the second channel."""
+    entity_reg, device_reg = mock_registries
+    devices, entries = _strip_with_one_meter("sensor.pump_second_power")
+    entries[0].entity_id = "switch.pump"
+    entries[1].entity_id = "switch.pump_second"
+    _load(entity_reg, device_reg, devices, entries)
+    exposed = {
+        e.entity_id: SocketEntity({"entity_id": e.entity_id, "original_device_class": "outlet"})
+        for e in entries
+        if e.domain == "switch"
+    }
+    assert await _auto_link(hass, entity_reg, exposed, {}) == {
+        "switch.pump_second": {"power": "sensor.pump_second_power"}
+    }

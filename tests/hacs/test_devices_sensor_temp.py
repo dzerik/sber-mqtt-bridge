@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 import voluptuous as vol
+from salute_c2c_spec._generated.reference_values import FEATURE_RANGES
 
-from custom_components.sber_mqtt_bridge._generated.reference_values import FEATURE_RANGES
 from custom_components.sber_mqtt_bridge.devices.sensor_temp import (
     SENSOR_TEMP_OPTION_TEMP_UNIT_VIEW,
     SensorTempEntity,

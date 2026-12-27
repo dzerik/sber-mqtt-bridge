@@ -131,6 +131,9 @@ async def _send_raw(
 
     try:
         await bridge.async_publish_raw(msg["payload"], target)
+    except ValueError as exc:
+        connection.send_error(msg["id"], "invalid_config", str(exc))
+        return
     except RuntimeError as exc:
         connection.send_error(msg["id"], "not_connected", str(exc))
         return

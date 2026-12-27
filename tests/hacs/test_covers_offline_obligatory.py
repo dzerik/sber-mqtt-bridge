@@ -32,9 +32,11 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from salute_c2c_spec._generated.obligatory_features import (
+    CATEGORY_OBLIGATORY_FEATURES,
+)
+from salute_c2c_spec._generated.reference_values import FEATURE_ENUM_VALUES
 
-from custom_components.sber_mqtt_bridge._generated.obligatory_features import CATEGORY_OBLIGATORY_FEATURES
-from custom_components.sber_mqtt_bridge._generated.reference_values import FEATURE_ENUM_VALUES
 from custom_components.sber_mqtt_bridge.devices.base_entity import BaseEntity
 from custom_components.sber_mqtt_bridge.devices.curtain import CurtainEntity
 from custom_components.sber_mqtt_bridge.devices.gate import (

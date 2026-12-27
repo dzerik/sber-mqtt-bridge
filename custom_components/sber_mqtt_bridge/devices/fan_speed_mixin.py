@@ -9,47 +9,20 @@ from __future__ import annotations
 
 import logging
 
+from salute_mapper.modes import (
+    SBER_SPEED_VALUES as SBER_SPEED_VALUES,
+)
+from salute_mapper.modes import (
+    SPEED_TO_PERCENTAGE as _SBER_SPEED_TO_PERCENTAGE,
+)
+from salute_mapper.modes import (
+    percentage_to_speed as _percentage_to_sber_speed,
+)
+
 from ..sber_constants import SberValueType
 from .base_entity import BaseEntity, CommandResult
 
 _LOGGER = logging.getLogger(__name__)
-
-SBER_SPEED_VALUES = ["auto", "high", "low", "medium", "quiet", "turbo"]
-"""Allowed Sber ENUM values for hvac_air_flow_power (per Sber C2C spec)."""
-
-_SBER_SPEED_TO_PERCENTAGE: dict[str, int] = {
-    "quiet": 10,
-    "low": 25,
-    "medium": 50,
-    "high": 75,
-    "turbo": 100,
-    "auto": 0,
-}
-"""Reverse mapping: Sber speed ENUM to HA percentage. 'auto' maps to 0 (turn_on)."""
-
-_PERCENTAGE_TO_SPEED = [
-    (0, "quiet"),
-    (20, "low"),
-    (40, "medium"),
-    (67, "high"),
-    (90, "turbo"),
-]
-"""Mapping thresholds from HA percentage to Sber speed ENUM."""
-
-
-def _percentage_to_sber_speed(percentage: int) -> str:
-    """Convert HA fan percentage (0-100) to Sber speed ENUM.
-
-    Args:
-        percentage: Fan speed percentage (0-100).
-
-    Returns:
-        Sber speed ENUM string.
-    """
-    for threshold, speed in reversed(_PERCENTAGE_TO_SPEED):
-        if percentage >= threshold:
-            return speed
-    return "low"
 
 
 class FanSpeedMixin(BaseEntity):

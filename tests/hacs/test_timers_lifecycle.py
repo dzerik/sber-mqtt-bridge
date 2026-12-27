@@ -20,7 +20,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from custom_components.sber_mqtt_bridge import reconnect_ack_guard as guard_module
+from salute_mqtt_client import reconnect_ack_guard as guard_module
+
 from custom_components.sber_mqtt_bridge.reconnect_ack_guard import ReconnectAckGuard
 from custom_components.sber_mqtt_bridge.redefinitions_store import RedefinitionsStore
 

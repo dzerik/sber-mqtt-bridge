@@ -24,11 +24,15 @@ device; that inversion is what
 from __future__ import annotations
 
 import pytest
+from salute_c2c_spec._generated.category_features import CATEGORY_REFERENCE_FEATURES
+from salute_c2c_spec._generated.conditional_features import (
+    CATEGORY_CONDITIONAL_FEATURES,
+)
+from salute_c2c_spec._generated.feature_types import FEATURE_TYPES
+from salute_c2c_spec._generated.obligatory_features import (
+    CATEGORY_OBLIGATORY_FEATURES,
+)
 
-from custom_components.sber_mqtt_bridge._generated.category_features import CATEGORY_REFERENCE_FEATURES
-from custom_components.sber_mqtt_bridge._generated.conditional_features import CATEGORY_CONDITIONAL_FEATURES
-from custom_components.sber_mqtt_bridge._generated.feature_types import FEATURE_TYPES
-from custom_components.sber_mqtt_bridge._generated.obligatory_features import CATEGORY_OBLIGATORY_FEATURES
 from custom_components.sber_mqtt_bridge.schema_validator import validate_publish
 
 ONLINE_STATE = {"key": "online", "value": {"type": "BOOL", "bool_value": True}}

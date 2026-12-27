@@ -22,9 +22,12 @@ from __future__ import annotations
 from typing import ClassVar
 
 import pytest
+from salute_c2c_spec._generated.feature_types import FEATURE_TYPES
+from salute_c2c_spec._generated.reference_values import (
+    FEATURE_ENUM_VALUES,
+    FEATURE_RANGES,
+)
 
-from custom_components.sber_mqtt_bridge._generated.feature_types import FEATURE_TYPES
-from custom_components.sber_mqtt_bridge._generated.reference_values import FEATURE_ENUM_VALUES, FEATURE_RANGES
 from custom_components.sber_mqtt_bridge.schema_validator import validate_publish
 
 

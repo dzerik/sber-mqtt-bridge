@@ -19,6 +19,7 @@ import aiomqtt
 
 from custom_components.sber_mqtt_bridge.ack_audit import AckAudit
 from custom_components.sber_mqtt_bridge.const import (
+    CONF_EXPOSED_ENTITIES,
     CONF_HA_SERIAL_NUMBER,
     CONF_HUB_AUTO_PARENT,
     CONF_SBER_BROKER,
@@ -280,3 +281,52 @@ class TestConfigPublishedHook:
 
         schedule.assert_not_called()
         assert bridge._publisher.last_config_publish_time is None
+
+
+async def test_partial_or_empty_export_never_replaces_the_home() -> None:
+    bridge = _make_bridge()
+    assert not await bridge._publish_config(force=True)
+    _add_relay(bridge, "switch.a")
+    bridge._enabled_entity_ids.append("switch.missing")
+    assert not await bridge._publish_config(force=True)
+    bridge._enabled_entity_ids.pop()
+    bridge._entry.options[CONF_EXPOSED_ENTITIES] = ["switch.a", "switch.missing"]
+    assert not await bridge._publish_config(force=True)
+    _add_relay(bridge, "switch.missing")
+    assert not await bridge._publish_config(["switch.a"], force=True)
+    assert not _payloads(bridge, "config")
+    assert await bridge._publish_config()
+    assert len(_payloads(bridge, "config")) == 1
+    bridge._enabled_entity_ids.clear()
+    bridge._entry.options[CONF_EXPOSED_ENTITIES] = []
+    assert not await bridge._publish_config(force=True)
+    bridge.confirm_empty_export()
+    assert await bridge._publish_config()
+    assert [row["id"] for row in _payloads(bridge, "config")[-1]["devices"]] == ["root"]
+    assert not await bridge._publish_config(force=True)
+    assert len(_payloads(bridge, "config")) == 2
+
+
+async def test_device_contract_survives_adapter_upgrade_and_rollback() -> None:
+    from custom_components.sber_mqtt_bridge.sber_protocol import build_devices_list_json
+
+    bridge = _make_bridge({CONF_HA_SERIAL_NUMBER: True})
+    bridge._ha_instance_id_prefix = "deadbeef"
+    _add_relay(bridge, "switch.lamp")
+    bridge._redefinitions["switch.lamp"] = {"home": "Дом", "room": "Зал", "name": "Свет"}
+
+    def legacy_payload() -> str:
+        return build_devices_list_json(
+            bridge._entities,
+            bridge._enabled_entity_ids,
+            bridge._redefinitions,
+            default_home="My Home",
+            default_room="My Home",
+            ha_serial_prefix="deadbeef",
+        )[0]
+
+    before = legacy_payload()
+    assert await bridge._publish_config()
+    assert bridge._mqtt_service.publish.await_args.args[1] == before == legacy_payload()
+    lamp = _payloads(bridge, "config")[0]["devices"][1]
+    assert (lamp["id"], lamp["room"], lamp["partner_meta"]["ha_serial_number"]) == ("switch.lamp", "Зал", "ha-deadbeef")

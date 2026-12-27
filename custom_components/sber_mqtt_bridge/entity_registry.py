@@ -30,11 +30,13 @@ from .const import (
     CONF_ENTITY_OPTIONS,
     CONF_ENTITY_TYPE_OVERRIDES,
     CONF_EXPOSED_ENTITIES,
+    CONF_PAUSED_ENTITIES,
 )
 from .custom_capabilities import get_custom_config
 from .device_info import device_hardware
 from .devices.base_entity import BaseEntity, DeviceData
 from .entity_selection import switch_source
+from .publication import active_entity_ids
 from .sber_entity_map import climate_device_class, create_sber_entity
 
 if TYPE_CHECKING:
@@ -139,7 +141,7 @@ class SberEntityLoader:
             :class:`EntityLoadResult` ready for atomic swap.
         """
         result = EntityLoadResult()
-        new_enabled = list(dict.fromkeys(self._entry.options.get(CONF_EXPOSED_ENTITIES, [])))
+        selected = set(self._entry.options.get(CONF_EXPOSED_ENTITIES, []))
         custom_config = get_custom_config(self._hass)
 
         # Merge persisted + in-memory redefinitions (persisted wins when conflict
@@ -154,13 +156,13 @@ class SberEntityLoader:
             # store's debounce has not overwritten yet.
             merged_redefs.update(unsaved_redefinitions)
 
-        result.entities = self._create_entities(new_enabled, custom_config)
+        result.entities = self._create_entities(active_entity_ids(self._entry.options), custom_config)
         result.entity_links, result.linked_reverse = self._apply_entity_links(result.entities)
         self._check_device_conflicts(result.entities)
         result.enabled_entity_ids = list(result.entities.keys())
         result.redefinitions = self._apply_room_overrides(merged_redefs, result.enabled_entity_ids, custom_config)
         # Prune stale redefinitions: keep only entries for still-enabled entities
-        result.redefinitions = {k: v for k, v in result.redefinitions.items() if k in set(new_enabled)}
+        result.redefinitions = {k: v for k, v in result.redefinitions.items() if k in selected}
         _LOGGER.info(
             "Loaded %d Sber entities from %d exposed: %s",
             len(result.entities),
@@ -399,12 +401,17 @@ class SberEntityLoader:
         raw_links: dict[str, dict[str, str]] = self._entry.options.get(CONF_ENTITY_LINKS, {})
         new_links: dict[str, dict[str, str]] = {}
         new_reverse: dict[str, tuple[str, str]] = {}
+        paused = set(self._entry.options.get(CONF_PAUSED_ENTITIES, ()))
         for primary_id, roles in raw_links.items():
             if primary_id not in new_entities:
                 continue
             primary_entity = new_entities[primary_id]
             valid_roles: dict[str, str] = {}
             for role, linked_id in roles.items():
+                # A legacy import can also mention an explicitly paused
+                # primary as a companion. Keep the saved link inactive.
+                if linked_id in paused:
+                    continue
                 # Guard: prevent linking an entity that is itself a primary —
                 # would cause duplicate publication to Sber cloud.
                 if linked_id in new_entities:

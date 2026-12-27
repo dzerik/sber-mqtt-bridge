@@ -18,9 +18,22 @@ import logging
 from collections.abc import Callable
 from typing import ClassVar
 
-from .._generated.reference_values import FEATURE_ENUM_VALUES
+from salute_c2c_spec._generated.reference_values import FEATURE_ENUM_VALUES
+from salute_c2c_spec.sber_models import make_bool_value, make_enum_value, make_integer_value, make_state
+from salute_mapper.c2c_controls import (
+    PROGRAM_SYNONYMS as _PROGRAM_SYNONYMS,
+)
+from salute_mapper.c2c_controls import (
+    VACUUM_COMMANDS as _SBER_CMD_TO_HA_SERVICE,
+)
+from salute_mapper.c2c_controls import (
+    VACUUM_DEFAULT as _DEFAULT_SBER_STATUS,
+)
+from salute_mapper.c2c_controls import (
+    VACUUM_STATUS as _HA_STATE_TO_SBER_STATUS,
+)
+
 from ..sber_constants import SberFeature, SberValueType
-from ..sber_models import make_bool_value, make_enum_value, make_integer_value, make_state
 from .base_entity import ROLE_BATTERY, AttrSpec, BaseEntity, CommandResult, _safe_int_parser
 from .utils.enum_matcher import invert_value_map, map_ha_values, match_enum_value
 
@@ -54,72 +67,6 @@ route control to every robot that has it."""
 CLEANING_TYPE_VALUES: frozenset[str] = FEATURE_ENUM_VALUES["vacuum_cleaner_cleaning_type"]
 """Cleaning types Sber documents: ``dry``, ``wet``, ``mixed``."""
 
-_HA_STATE_TO_SBER_STATUS: dict[str, str] = {
-    "cleaning": "cleaning",
-    "returning": "returning_to_dock",
-    "docked": "docked",
-    "paused": "pause",
-    "idle": "pause",
-    "error": "pause",
-}
-"""Mapping from HA vacuum state to the Sber ``vacuum_cleaner_status`` ENUM.
-
-Sber documents exactly four values — ``cleaning``, ``docked``, ``pause``,
-``returning_to_dock`` — and nothing else routes.  Three HA states have no
-counterpart, so each is mapped to the least wrong of the four:
-
-* ``idle`` → ``pause``.  HA has a separate ``docked`` state for "sitting
-  on the base", so ``idle`` means the robot has stopped *off* the dock
-  with a job it can still resume.  That is what ``pause`` describes;
-  reporting ``docked`` would tell the app the robot is home and charging
-  when it is stranded in the middle of the floor.
-* ``error`` → ``pause``.  Sber's vocabulary cannot express a fault at
-  all.  ``pause`` at least reports the two things that are certainly
-  true — not cleaning, not on the dock — and leaves the app's resume
-  action pointing at the robot the user has to rescue anyway.
-* anything else (``unknown``, an integration-specific state) →
-  :data:`_DEFAULT_SBER_STATUS`.
-"""
-
-_DEFAULT_SBER_STATUS = "docked"
-"""Status reported for an HA state we cannot interpret.
-
-The resting value: it claims no activity that may not be happening.  An
-unavailable robot is separately reported through ``online: false``, so the
-app does not act on this value anyway.
-"""
-
-_SBER_CMD_TO_HA_SERVICE: dict[str, str] = {
-    "start": "start",
-    "resume": "start",
-    "pause": "pause",
-    "return_to_dock": "return_to_base",
-}
-"""Mapping from the Sber ``vacuum_cleaner_command`` ENUM to an HA vacuum service.
-
-The keys are exactly Sber's documented vocabulary
-(``start, resume, pause, return_to_dock``) because they double as the
-published ``allowed_values``.  ``stop`` used to be declared here and is
-gone: it is not in the vocabulary, so the cloud would never send it while
-the app rendered a button for it.  ``resume`` maps to ``vacuum.start``,
-which is HA's own way of continuing a paused job.
-"""
-
-_PROGRAM_SYNONYMS: dict[str, str] = {
-    "edge": "perimeter",
-    "edgeclean": "perimeter",
-    "edgecleaning": "perimeter",
-    "random": "random_route",
-}
-"""HA mode names that denote a documented Sber route under another word.
-
-Keyed by the normalized HA token (see
-:func:`~.utils.enum_matcher.normalize_enum_token`).  "Edge" is what most
-vendors call cleaning along the walls, i.e. Sber's ``perimeter``.
-Everything not listed and not spelled like a Sber value is left
-unmapped — an invented program is a dead control.
-"""
-
 
 class VacuumCleanerEntity(BaseEntity):
     """Sber vacuum cleaner entity for robot vacuum devices.
@@ -134,7 +81,7 @@ class VacuumCleanerEntity(BaseEntity):
       battery sensor via the ``battery`` link role)
 
     Every ENUM this class emits is taken from
-    :data:`~custom_components.sber_mqtt_bridge._generated.reference_values.FEATURE_ENUM_VALUES`.
+    :data:`~salute_c2c_spec._generated.reference_values.FEATURE_ENUM_VALUES`.
     HA's own vocabulary (fan-speed names, ``STATE_*`` constants) overlaps
     it only by accident, and a value outside the documented set is one the
     cloud cannot route — it renders a control that never works.

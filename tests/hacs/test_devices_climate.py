@@ -835,3 +835,33 @@ class TestDocumentedRangeClamping:
         state["attributes"]["humidity"] = 0
         entity.fill_by_ha_state(state)
         assert self._value(self._states(entity), "hvac_humidity_set") == "30"
+
+
+def test_preset_only_fan_round_trip():
+    """Presets alone can carry speed, including the original HA spelling."""
+    entity = ClimateEntity(ENTITY_DATA)
+    state = _make_ha_state(fan_modes=[], fan_mode=None)
+    state["attributes"].update(preset_modes=["Boost", "Sleep", "Away"], preset_mode="Boost")
+    entity.fill_by_ha_state(state)
+    assert "hvac_air_flow_power" in entity.get_final_features_list()
+    allowed = entity.create_allowed_values_list()["hvac_air_flow_power"]
+    assert allowed["enum_values"]["values"] == ["turbo", "quiet"]
+    work = entity.create_allowed_values_list()["hvac_work_mode"]
+    assert work["enum_values"]["values"][-2:] == ["turbo", "comfortable_sleep"]
+    states = entity.to_sber_current_state()["climate.ac"]["states"]
+    speed = next(s for s in states if s["key"] == "hvac_air_flow_power")
+    assert speed["value"]["enum_value"] == "turbo"
+    result = entity.process_cmd({"states": [speed]})
+    assert result[0]["url"]["service_data"] == {"preset_mode": "Boost"}
+
+
+def test_fan_mode_wins_speed_collision_without_losing_sleep():
+    """A native fan choice takes precedence over a preset with the same speed."""
+    entity = ClimateEntity(ENTITY_DATA)
+    state = _make_ha_state(fan_modes=["Low", "Max", "Turbo"], fan_mode="Low")
+    state["attributes"].update(preset_modes=["Boost", "Sleep"], preset_mode="Sleep")
+    entity.fill_by_ha_state(state)
+    allowed = entity.create_allowed_values_list()["hvac_air_flow_power"]
+    assert allowed["enum_values"]["values"] == ["low", "turbo", "quiet"]
+    cmd = {"key": "hvac_air_flow_power", "value": {"enum_value": "turbo"}}
+    assert entity.process_cmd({"states": [cmd]})[0]["url"]["service_data"] == {"fan_mode": "Max"}

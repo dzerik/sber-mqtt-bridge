@@ -28,6 +28,7 @@ from homeassistant.exceptions import (
     ServiceValidationError,
     Unauthorized,
 )
+from salute_mqtt_client.publication import execute_devices
 
 from .sber_protocol import parse_sber_command, parse_sber_status_request
 
@@ -204,16 +205,15 @@ class SberCommandDispatcher:
         self._open_command_trace(devices, context)
 
         update_state_ids: list[str] = []
-        for entity_id, cmd_data in devices.items():
-            if await self._process_one_entity(entity_id, cmd_data, context):
-                update_state_ids.append(entity_id)
 
-        # Only well-formed (dict) command payloads participate in the echo
-        # ack — a single type-confused entry must not break the ack for the
-        # rest of the batch.
-        valid_devices = {eid: cmd for eid, cmd in devices.items() if isinstance(cmd, dict)}
-        entities = deps.get_entities()
-        commanded_ids = [eid for eid in valid_devices if eid in entities]
+        async def execute(entity_id: str, cmd_data: dict) -> bool:
+            return await self._process_one_entity(entity_id, cmd_data, context, update_state_ids)
+
+        result = await execute_devices(data, execute)
+        valid_devices = result.accepted
+        commanded_ids = list(valid_devices)
+        if result.rejected:
+            _LOGGER.warning("Rejected Sber command %s for %s", result.request_id, result.rejected)
 
         if update_state_ids:
             await deps.publisher.publish_states(update_state_ids, force=True)
@@ -286,7 +286,9 @@ class SberCommandDispatcher:
         )
         deps.devtools.sweep_traces()
 
-    async def _process_one_entity(self, entity_id: str, cmd_data: object, context: Context) -> bool:
+    async def _process_one_entity(
+        self, entity_id: str, cmd_data: object, context: Context, update_state_ids: list[str] | None = None
+    ) -> bool:
         """Run process_cmd for one entity and dispatch the resulting service calls.
 
         A failure while processing one entity (malformed ``cmd_data``,
@@ -298,9 +300,7 @@ class SberCommandDispatcher:
         ``dict`` before it reaches any device class.
 
         Returns:
-            True if at least one result requested a state update (no ``url``,
-            ``update_state=True``). The caller adds the entity_id to a
-            post-loop force-publish list.
+            Whether the command was accepted for this entity.
         """
         deps = self._deps
         deps.stats.acknowledged_entities.add(entity_id)
@@ -340,7 +340,8 @@ class SberCommandDispatcher:
                         needs_state_update = True
                     continue
                 cmd = result["url"]
-                await self._call_ha_service(entity_id, cmd, context)
+                if not await self._call_ha_service(entity_id, cmd, context):
+                    return False
                 deps.devtools.trace_collector.record(
                     context.id,
                     type_="ha_service_call",
@@ -358,7 +359,10 @@ class SberCommandDispatcher:
                 "Failed to process Sber command for %s — continuing with the rest of the batch",
                 entity_id,
             )
-        return needs_state_update
+            return False
+        if needs_state_update and update_state_ids is not None:
+            update_state_ids.append(entity_id)
+        return True
 
     def _schedule_confirms(self, commanded_ids: list[str]) -> None:
         """Ask the bridge for a delayed state confirm per commanded entity.
@@ -382,7 +386,7 @@ class SberCommandDispatcher:
         """
         self._deps.refresh_repair_issues()
 
-    async def _call_ha_service(self, entity_id: str, cmd: ServiceCallUrl, context: Context) -> None:
+    async def _call_ha_service(self, entity_id: str, cmd: ServiceCallUrl, context: Context) -> bool:
         """Invoke ``hass.services.async_call`` for a single Sber → HA call."""
         try:
             await self._deps.hass.services.async_call(
@@ -408,6 +412,8 @@ class SberCommandDispatcher:
             TimeoutError,
         ) as err:
             _LOGGER.warning("HA service call failed for %s: %s", entity_id, err)
+            return False
+        return True
 
     async def handle_status_request(self, payload: bytes) -> None:
         """Handle a status request from Sber cloud.

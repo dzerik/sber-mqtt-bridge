@@ -23,11 +23,6 @@ class HvacUnderfloorEntity(ClimateEntity):
     Fan and swing features are disabled.
     """
 
-    _supports_fan = False
-    _supports_swing = False
-    _supports_work_mode = False
-    _supports_thermostat_mode = True
-
     def __init__(self, entity_data: dict) -> None:
         """Initialize HVAC underfloor heating entity.
 

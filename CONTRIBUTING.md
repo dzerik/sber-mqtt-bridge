@@ -5,19 +5,57 @@
 ```bash
 git clone https://github.com/dzerik/sber-mqtt-bridge.git
 cd sber-mqtt-bridge
-uv venv .venv
+uv venv --python 3.14 .venv
 source .venv/bin/activate
-uv pip install --constraint=.github/workflows/constraints.txt \
-  aiomqtt pytest pytest-asyncio pytest-homeassistant-custom-component pytest-cov ruff mypy
+uv pip install --constraint=.github/workflows/constraints.txt -r pyproject.toml \
+  "homeassistant==2026.4.4" "pytest-homeassistant-custom-component==0.13.325" \
+  pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout syrupy ruff mypy
+frontend=$(python -c 'import json, pathlib, homeassistant.components.frontend as f
+print(json.loads(pathlib.Path(f.__file__).with_name("manifest.json").read_text())["requirements"][0])')
+uv pip install "$frontend"
+uv pip check
 ```
 
-`.github/workflows/constraints.txt` pins the same Home Assistant, ruff and mypy
-versions CI uses, so a local run reports what CI will.
+This example uses the baseline HA and test plugin pair in the
+[CI matrix](.github/workflows/ci.yaml). The frontend version comes from
+that HA release. The `-r pyproject.toml` option installs the runtime
+dependencies. Tests import the component directly from this checkout.
 
 ## Running Tests
 
 ```bash
 pytest tests/hacs/ -v -o asyncio_mode=auto
+```
+
+## Updating Salute packages
+
+Home Assistant installs the runtime dependencies from
+`custom_components/sber_mqtt_bridge/manifest.json`. Keep its `requirements`
+in sync with `project.dependencies` in `pyproject.toml`. CI reads the latter.
+
+- `salute-c2c-spec` supplies the models and reference tables. Its project owns
+  documentation checks and code generation.
+- `salute-mapper` supplies device profiles, units and command conversions.
+- `salute-mqtt-client` supplies transport, subscriptions, publication guards
+  and acknowledgements.
+
+Choose releases that depend on the same C2C version. Update both files,
+repeat the dependency installation above and run the full suite. For a
+focused check, run `pytest tests/hacs/test_wheel_delivery.py tests/hacs/test_protocol_snapshots.py`.
+These tests verify the installed distributions, shared types and MQTT payloads.
+Only the private diagnostics modules are bundled with the component.
+
+## Updating diagnostics
+
+The `salute-diagnostics` wheel supplies the history, command observer, trace
+collector and diagnostic rule evaluator. The bridge provides the current
+catalogue of command-only features and the numerical tolerance for each entity.
+From the bridge checkout run
+
+```bash
+wheel=../salute-diagnostics/dist/salute_diagnostics-0.2.2-py3-none-any.whl
+python ../salute-diagnostics/scripts/sync_integrations.py "$wheel" --bridge .
+python ../salute-diagnostics/scripts/sync_integrations.py "$wheel" --bridge . --check
 ```
 
 ## Linting
@@ -60,3 +98,10 @@ Steps:
 Format: `type: description`
 
 Types: `feat`, `fix`, `refactor`, `docs`, `chore`, `perf`, `test`
+
+## MQTT client
+
+The integration owns HA scheduling, selected entity IDs, descriptor conversion,
+service calls and the user action that authorizes removing the final device.
+Keep the full device list intact when reconnecting. Never test a partial
+export on a real home.

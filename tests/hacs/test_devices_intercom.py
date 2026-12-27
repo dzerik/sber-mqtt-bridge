@@ -31,24 +31,24 @@ class TestIntercomCreate(unittest.TestCase):
         entity = IntercomEntity(ENTITY_DATA)
         self.assertFalse(entity.current_state)
 
-    def test_features_list(self):
-        """Домофон объявляет ровно четыре документированные функции.
+    def test_unlock_button_only_advertises_supported_capabilities(self):
+        """A door button cannot detect calls or reject a call by itself."""
+        entity = IntercomEntity({"entity_id": "button.open", "name": "Door"})
+        entity.fill_by_ha_state({"entity_id": "button.open", "state": "unknown", "attributes": {}})
+        self.assertEqual(sorted(entity.get_final_features_list()), ["online", "unlock"])
+        states = entity.to_sber_current_state()["button.open"]["states"]
+        self.assertNotIn("incoming_call", {row["key"] for row in states})
 
-        Страница ``c2c/intercom`` перечисляет ``online``,
-        ``incoming_call``, ``reject_call`` и ``unlock`` — и всё.
-        ``on_off`` домофон получал по наследству от
-        :class:`~custom_components.sber_mqtt_bridge.devices.on_off_entity.OnOffEntity`,
-        и это была чужая функция: облако вправе отбросить модель с ней
-        целиком, а пользователь при этом не увидит ни ошибки, ни
-        домофона.
-        """
+    def test_linked_ring_changes_without_operating_the_door(self):
+        """An explicit call sensor takes precedence over the primary attribute."""
         entity = IntercomEntity(ENTITY_DATA)
-        entity.fill_by_ha_state(_make_ha_state())
-        features = entity.get_final_features_list()
-        self.assertEqual(
-            sorted(features),
-            ["incoming_call", "online", "reject_call", "unlock"],
-        )
+        entity.register_link("incoming_call", "binary_sensor.ring")
+        for value in ("on", "off", "unavailable", "unknown"):
+            entity.update_linked_data("incoming_call", {"state": value, "attributes": {}})
+            entity.fill_by_ha_state(_make_ha_state(incoming_call=value != "on"))
+            self.assertEqual(sorted(entity.get_final_features_list()), ["incoming_call", "online", "unlock"])
+            states = entity.to_sber_current_state()["switch.intercom"]["states"]
+            self.assertEqual([s["value"]["bool_value"] for s in states if s["key"] == "incoming_call"], [value == "on"])
 
 
 class TestIntercomFillState(unittest.TestCase):
@@ -170,3 +170,20 @@ class TestIntercomProcessCmd(unittest.TestCase):
         entity = self._make_entity()
         result = entity.process_cmd({"states": [{"key": "unlock", "value": {"type": "BOOL", "bool_value": True}}]})
         self.assertEqual(result, [])
+
+    def test_unlock_requires_explicit_unlock_value(self):
+        """Other or missing enum values must never operate a door."""
+        for domain in ("button", "lock", "switch"):
+            entity = IntercomEntity({"entity_id": f"{domain}.entry", "name": "Entry"})
+            for value in ({"type": "ENUM"}, {"type": "ENUM", "enum_value": "lock"}, {"type": "BOOL"}):
+                with self.subTest(domain=domain, value=value):
+                    self.assertEqual(entity.process_cmd({"states": [{"key": "unlock", "value": value}]}), [])
+
+    def test_cmd_unlock_on_button_uses_button_press(self):
+        """unlock ENUM command on a button-backed intercom maps to button.press."""
+        entity = IntercomEntity({"entity_id": "button.intercom_open", "name": "Intercom Open"})
+        entity.fill_by_ha_state({"entity_id": "button.intercom_open", "state": "unknown", "attributes": {}})
+        result = entity.process_cmd({"states": [{"key": "unlock", "value": {"type": "ENUM", "enum_value": "unlock"}}]})
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["url"]["service"], "press")
+        self.assertEqual(result[0]["url"]["domain"], "button")

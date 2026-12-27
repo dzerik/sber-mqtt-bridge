@@ -22,6 +22,7 @@ import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from _task_stub import unscheduled_task
 
 from custom_components.sber_mqtt_bridge.const import (
     CONF_SBER_BROKER,
@@ -48,6 +49,7 @@ def _make_entry(options: dict | None = None) -> MagicMock:
 
 def _make_bridge() -> SberBridge:
     hass = MagicMock()
+    hass.async_create_task = MagicMock(side_effect=unscheduled_task)
     hass.config.location_name = "My Home"
     hass.services = MagicMock()
     hass.services.async_call = AsyncMock()

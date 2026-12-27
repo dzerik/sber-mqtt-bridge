@@ -2,7 +2,8 @@
 
 import unittest
 
-from custom_components.sber_mqtt_bridge._generated.reference_values import FEATURE_ENUM_VALUES
+from salute_c2c_spec._generated.reference_values import FEATURE_ENUM_VALUES
+
 from custom_components.sber_mqtt_bridge.devices.humidity_sensor import HumiditySensorEntity
 from custom_components.sber_mqtt_bridge.devices.motion_sensor import MotionSensorEntity
 from custom_components.sber_mqtt_bridge.devices.sensor_temp import SensorTempEntity

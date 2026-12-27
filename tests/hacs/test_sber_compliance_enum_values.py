@@ -12,8 +12,8 @@ Sber documentation reference:
 from __future__ import annotations
 
 import pytest
+from salute_c2c_spec._generated.reference_values import FEATURE_ENUM_VALUES
 
-from custom_components.sber_mqtt_bridge._generated.reference_values import FEATURE_ENUM_VALUES
 from custom_components.sber_mqtt_bridge.devices.climate import (
     HA_TO_SBER_SWING,
     HA_TO_SBER_WORK_MODE,

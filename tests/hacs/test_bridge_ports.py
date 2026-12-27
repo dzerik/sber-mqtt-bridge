@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from _task_stub import unscheduled_task
 
 from custom_components.sber_mqtt_bridge import sber_bridge as sber_bridge_module
 from custom_components.sber_mqtt_bridge.bridge_ports import StatsPort
@@ -55,6 +56,7 @@ def _make_entry() -> MagicMock:
 
 def _make_bridge() -> SberBridge:
     hass = MagicMock()
+    hass.async_create_task = MagicMock(side_effect=unscheduled_task)
     hass.config.location_name = "My Home"
     hass.services = MagicMock()
     hass.services.async_call = AsyncMock()

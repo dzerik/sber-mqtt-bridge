@@ -15,10 +15,11 @@ import logging
 from abc import abstractmethod
 from typing import ClassVar
 
-from .._generated.obligatory_features import CATEGORY_OBLIGATORY_FEATURES
-from .._generated.reference_values import FEATURE_ENUM_VALUES
+from salute_c2c_spec._generated.obligatory_features import CATEGORY_OBLIGATORY_FEATURES
+from salute_c2c_spec._generated.reference_values import FEATURE_ENUM_VALUES
+from salute_c2c_spec.sber_models import make_bool_value, make_enum_value, make_state
+
 from ..sber_constants import SberFeature
-from ..sber_models import make_bool_value, make_enum_value, make_state
 from .base_entity import SENSOR_LINK_ROLES, AttrSpec, BaseEntity
 from .battery_signal_mixin import BATTERY_SIGNAL_ATTR_SPECS_PRESERVE, BatteryAndSignalLinkMixin
 

@@ -22,6 +22,7 @@ from collections.abc import Callable
 from typing import ClassVar
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from salute_c2c_spec.sber_models import make_bool_value, make_enum_value, make_state
 
 from ..sber_constants import (
     SERVICE_PRESS,
@@ -31,7 +32,6 @@ from ..sber_constants import (
     SberFeature,
     SberValueType,
 )
-from ..sber_models import make_bool_value, make_enum_value, make_state
 from .base_entity import (
     GATE_LINK_ROLES,
     AttrSpec,

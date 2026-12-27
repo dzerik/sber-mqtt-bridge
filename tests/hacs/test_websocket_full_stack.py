@@ -402,6 +402,207 @@ class TestStatusModule:
             "auto_parent_id": SETTINGS_DEFAULTS[CONF_HUB_AUTO_PARENT],
         }
 
+    async def test_export_issue_missing_primary(self, admin: Any) -> None:
+        """A missing selection remains visible and cleanup only drops its own metadata."""
+        gone = "light.gone"
+        links = {"temperature": "sensor.old"}
+        await ok(
+            admin,
+            "import",
+            config={
+                "exposed_entities": [LAMP, gone],
+                "redefinitions": {gone: {"name": "Свет", "room": "Зал"}, LAMP: {"name": "Лампа"}},
+                "entity_links": {gone: links, LAMP: {"temperature": LAMP_TEMP}},
+            },
+        )
+        status = await ok(admin, "status")
+        assert status["configured_count"] == 2
+        assert status["entities_count"] == 1
+        assert status["export_issues"] == [
+            {
+                "kind": "missing_entity",
+                "entity_id": gone,
+                "name": "Свет",
+                "room": "Зал",
+                "links": links,
+                "missing_roles": ["temperature"],
+                "last": False,
+            }
+        ]
+        issue = status["export_issues"][0]
+        before = await ok(admin, "export")
+        response = await call(admin, "remove_entities", entity_ids=[LAMP, gone], expected_issue=issue)
+        assert response["error"]["code"] == "stale_export"
+        assert await ok(admin, "export") == before
+        await ok(admin, "remove_entities", entity_ids=[gone], expected_issue=issue)
+        result = await ok(admin, "export")
+        assert result["exposed_entities"] == [LAMP]
+        assert result["redefinitions"] == {LAMP: {"name": "Лампа"}}
+        assert result["entity_links"] == {LAMP: {"temperature": LAMP_TEMP}}
+        assert (await ok(admin, "status"))["export_issues"] == []
+
+    async def test_export_issue_link(self, admin: Any, hass: HomeAssistant) -> None:
+        """Only the requested stale role can be removed, even with concurrent edits."""
+        gone = "sensor.removed"
+        links = {"temperature": LAMP_TEMP, "humidity": gone}
+        await ok(admin, "set_entity_links", entity_id=LAMP, links=links)
+        (issue,) = (await ok(admin, "status"))["export_issues"]
+        assert issue["kind"] == "missing_link"
+        assert issue["entity_id"] == LAMP
+        assert issue["role"] == "humidity"
+        assert issue["linked_id"] == gone
+        assert issue["links"] == links
+        remaining = {"temperature": LAMP_TEMP}
+        for stale in [{}, remaining]:
+            if stale:
+                hass.states.async_set(gone, "unavailable")
+            response = await call(admin, "set_entity_links", entity_id=LAMP, links=stale, expected_issue=issue)
+            assert response["error"]["code"] == "stale_export"
+            assert (await ok(admin, "export"))["entity_links"] == {LAMP: links}
+        hass.states.async_remove(gone)
+        changed = {**links, "power": "sensor.extra"}
+        await ok(admin, "set_entity_links", entity_id=LAMP, links=changed)
+        response = await call(admin, "set_entity_links", entity_id=LAMP, links=remaining, expected_issue=issue)
+        assert response["error"]["code"] == "stale_export"
+        assert (await ok(admin, "export"))["entity_links"] == {LAMP: changed}
+        await ok(admin, "set_entity_links", entity_id=LAMP, links=links)
+        await ok(admin, "set_entity_links", entity_id=LAMP, links=remaining, expected_issue=issue)
+        assert (await ok(admin, "export"))["entity_links"] == {LAMP: remaining}
+        assert (await ok(admin, "status"))["export_issues"] == []
+
+    async def test_export_issue_recheck(self, admin: Any, hass: HomeAssistant) -> None:
+        """Warn separately for the last selection and recheck state and registry."""
+        gone = "light.removed"
+        await ok(admin, "import", config={"exposed_entities": [LAMP, gone]})
+        (issue,) = (await ok(admin, "status"))["export_issues"]
+        await ok(admin, "remove_entities", entity_ids=[LAMP])
+        response = await call(admin, "remove_entities", entity_ids=[gone], expected_issue=issue)
+        assert response["error"]["code"] == "stale_export"
+        (last,) = (await ok(admin, "status"))["export_issues"]
+        assert last["last"] is True
+        er.async_get(hass).async_get_or_create("light", "test_devices", "removed", suggested_object_id="removed")
+        response = await call(admin, "remove_entities", entity_ids=[gone], expected_issue=last)
+        assert response["error"]["code"] == "stale_export"
+        assert (await ok(admin, "export"))["exposed_entities"] == [gone]
+        assert (await ok(admin, "status"))["export_issues"] == []
+
+    async def test_export_issue_offline(self, admin: Any, hass: HomeAssistant) -> None:
+        """An offline, registry-only or state-only entity is not missing."""
+        hass.states.async_remove(LAMP_TEMP)
+        hass.states.async_set(LAMP, "unavailable")
+        hass.states.async_set("sensor.other", "unknown")
+        await ok(
+            admin,
+            "set_entity_links",
+            entity_id=LAMP,
+            links={
+                "temperature": LAMP_TEMP,
+                "humidity": "sensor.other",
+            },
+        )
+        assert (await ok(admin, "status"))["export_issues"] == []
+
+    async def test_export_issue_pause_missing(
+        self, hass: HomeAssistant, admin: Any, transport: RecordingTransport
+    ) -> None:
+        """Pause an absent ID without deleting its metadata. Only live IDs reach MQTT."""
+        gone = "light.gone"
+        await ok(
+            admin,
+            "import",
+            config={
+                "exposed_entities": [LAMP, gone],
+                "redefinitions": {gone: {"room": "Зал", "name": "Свет"}},
+                "entity_links": {gone: {"temperature": "sensor.gone"}},
+            },
+        )
+        before = await ok(admin, "export")
+        (issue,) = (await ok(admin, "status"))["export_issues"]
+        await ok(admin, "set_publication", entity_id=gone, enabled=False, active_count=2, expected_issue=issue)
+        _fire_entity_changes_publish(hass)
+        await hass.async_block_till_done()
+        configs = [json.loads(body) for topic, body in transport.published if topic == CONFIG_TOPIC]
+        assert [row["id"] for row in configs[-1]["devices"]] == ["root", LAMP]
+        status = await ok(admin, "status")
+        assert status["export_issues"] == []
+        assert status["active_count"] == 1
+        (paused,) = status["paused_entities"]
+        assert paused["absent"] is True
+        assert paused["name"] == "Свет"
+        assert paused["missing_roles"] == ["temperature"]
+        assert (await ok(admin, "export")) == {**before, "paused_entities": [gone]}
+        response = await call(
+            admin, "set_publication", entity_id=gone, enabled=True, active_count=1, expected_issue=paused
+        )
+        assert response["error"]["code"] == "stale_export"
+        await ok(admin, "remove_entities", entity_ids=[gone], expected_issue=paused)
+        assert (await ok(admin, "status"))["paused_entities"] == []
+        assert gone not in (await ok(admin, "export"))["redefinitions"]
+
+    async def test_export_issue_pause_round_trip(
+        self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry, transport: RecordingTransport
+    ) -> None:
+        """Pause the last device, reload and resume without losing the selection or links."""
+        await ok(
+            admin,
+            "import",
+            config={"entity_links": {LAMP: {"temperature": LAMP_TEMP}}, "redefinitions": {LAMP: {"room": "Зал"}}},
+        )
+        before = await ok(admin, "export")
+        stale = await call(admin, "set_publication", entity_id=LAMP, enabled=False, active_count=2)
+        assert stale["error"]["code"] == "stale_export"
+        await ok(admin, "set_publication", entity_id=LAMP, enabled=False, active_count=1)
+        _fire_entity_changes_publish(hass)
+        await hass.async_block_till_done()
+        configs = [json.loads(body) for topic, body in transport.published if topic == CONFIG_TOPIC]
+        assert [row["id"] for row in configs[-1]["devices"]] == ["root"]
+        paused_config = await ok(admin, "export")
+        assert paused_config == {**before, "paused_entities": [LAMP]}
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.runtime_data.bridge.enabled_entity_ids == []
+        (paused,) = (await ok(admin, "status"))["paused_entities"]
+        await ok(admin, "set_publication", entity_id=LAMP, enabled=True, active_count=0, expected_issue=paused)
+        assert entry.runtime_data.bridge.enabled_entity_ids == [LAMP]
+        assert await ok(admin, "export") == before
+        await ok(admin, "import", config=paused_config)
+        assert entry.runtime_data.bridge.enabled_entity_ids == []
+        await ok(admin, "clear_all")
+        assert (await ok(admin, "status"))["paused_entities"] == []
+
+    async def test_export_issue_paused_sensor_cannot_leak_through_a_link(
+        self, admin: Any, entry: MockConfigEntry
+    ) -> None:
+        """A conflicting old import must not publish the paused sensor as a companion."""
+        links = {LAMP: {"temperature": LAMP_TEMP}}
+        await ok(
+            admin,
+            "import",
+            config={
+                "exposed_entities": [LAMP, LAMP_TEMP],
+                "paused_entities": [LAMP_TEMP],
+                "entity_links": links,
+            },
+        )
+        bridge = entry.runtime_data.bridge
+        assert bridge.enabled_entity_ids == [LAMP]
+        assert LAMP_TEMP not in bridge.linked_entity_ids
+        assert (await ok(admin, "export"))["entity_links"] == links
+
+    async def test_export_issue_pause_invalid(self, admin: Any) -> None:
+        """Reject foreign IDs, stale confirmations and accidental empty exports."""
+        before = await ok(admin, "export")
+        result = await call(admin, "import", config={"paused_entities": [PUMP]})
+        assert result["error"]["code"] == "invalid_config"
+        await ok(admin, "add_entities", entity_ids=[PUMP])
+        await ok(admin, "set_publication", entity_id=PUMP, enabled=False, active_count=2)
+        stale = await call(admin, "remove_entities", entity_ids=[LAMP], expected_active_count=2)
+        assert stale["error"]["code"] == "stale_export"
+        await ok(admin, "remove_entities", entity_ids=[LAMP], expected_active_count=1)
+        assert (await ok(admin, "status"))["active_count"] == 0
+        await ok(admin, "import", config=before)
+        assert await ok(admin, "export") == before
+
     async def test_status_health_is_unhealthy_while_disconnected(self, admin: Any) -> None:
         """No MQTT link ⇒ ``unhealthy``, whatever else is going on."""
         health = (await ok(admin, "status"))["health"]
@@ -733,6 +934,19 @@ class TestDevicesGroupedModule:
         device = result["devices"][0]
         assert device["primary"]["entity_id"] == LAMP
         assert device["already_exposed"] is True
+
+    async def test_temperature_wizard_preserves_legacy_model(self, hass, admin, entry):
+        """Editing a legacy export must not implicitly change its Sber model."""
+        await ok(admin, "import", config={"exposed_entities": [LAMP_TEMP]})
+        await hass.async_block_till_done()
+        await ok(
+            admin,
+            "add_ha_device",
+            device_id=er.async_get(hass).async_get(LAMP_TEMP).device_id,
+            primary_entity_id=LAMP_TEMP,
+            category="sensor_temp",
+        )
+        assert "temp_unit_view" not in entry.options.get("gate_options", {}).get(LAMP_TEMP, {})
 
     async def test_add_ha_device_persists_options(
         self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
@@ -1149,6 +1363,7 @@ class TestLabelExport:
         dr.async_get(hass).async_update_device(device, labels={tag})
         result = await _apply_rules(admin, [tag], parents=True)
         assert result["added"] == [LAMP_TEMP]
+        assert entry.options["gate_options"][LAMP_TEMP]["temp_unit_view"] is False
         rows = {r["entity_id"]: r for r in result["rows"]}
         assert rows[humidity.entity_id]["reason"] == "linked"
         assert rows[service.entity_id]["reason"] == "config"
@@ -1348,6 +1563,9 @@ class TestPanelSelection:
         assert set(power["native"]) == {"sensor.pump_power", "sensor.pump_second_power"}
         assert not power["external"]
         assert power["suggested"] is None
+        assert power["suggestion_reason"] == "ambiguous"
+        assert rows["switch.pump_second"]["link_slots"]["power"]["suggestion_reason"] == "channel"
+        assert rows[LAMP_TEMP]["link_slots"]["humidity"]["suggestion_reason"] == "only_candidate"
         assert LAMP not in result["companions"]
 
     async def test_bulk_links_round_trip_with_other_devices_and_preserve_existing_links(
@@ -1501,6 +1719,17 @@ class TestEntitiesModule:
     persisted the change but skipped applying it would answer
     ``success`` while the bridge kept publishing the old device set.
     """
+
+    async def test_new_temperature_sensor_omits_display_scale(self, hass, admin, entry):
+        """New sensors do not advertise a switchable display unless explicitly enabled."""
+        await ok(admin, "add_entities", entity_ids=[LAMP_TEMP])
+        await hass.async_block_till_done()
+        assert entry.options["gate_options"][LAMP_TEMP]["temp_unit_view"] is False
+        sensor = entry.runtime_data.bridge.entities[LAMP_TEMP]
+        assert "temp_unit_view" not in sensor.get_final_features_list()
+        await ok(admin, "update_entity_options", entity_id=LAMP_TEMP, options={"temp_unit_view": True})
+        await ok(admin, "add_entities", entity_ids=[LAMP_TEMP, PUMP])
+        assert entry.options["gate_options"][LAMP_TEMP]["temp_unit_view"] is True
 
     async def test_add_entities_extends_exposed_list(
         self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
@@ -1831,8 +2060,15 @@ class TestRawModule:
         result = await ok(admin, "raw_states")
         assert LAMP in json.loads(result["payload"])["devices"]
 
+    async def test_incomplete_raw_config_cannot_erase_the_home(self, admin: Any, transport: RecordingTransport) -> None:
+        payload = json.loads((await ok(admin, "raw_config"))["payload"])
+        for rows in ([], payload["devices"][:1], payload["devices"] * 2):
+            response = await call(admin, "send_raw_config", payload=json.dumps({"devices": rows}))
+            assert response["error"]["code"] == "invalid_config"
+        assert not transport.published
+
     async def test_send_raw_config_publishes_to_the_broker(self, admin: Any, transport: RecordingTransport) -> None:
-        result = await ok(admin, "send_raw_config", payload='{"devices": []}')
+        result = await ok(admin, "send_raw_config", payload=(await ok(admin, "raw_config"))["payload"])
         assert result == {"success": True}
         assert [topic for topic, _ in transport.published] == [f"{SBER_TOPIC_PREFIX}/test/up/config"]
 
@@ -1847,7 +2083,7 @@ class TestRawModule:
         monkeypatch.setattr(transport, "publish", _broken)
         before = entry.runtime_data.bridge.stats["publish_errors"]
 
-        response = await call(admin, "send_raw_config", payload='{"devices": []}')
+        response = await call(admin, "send_raw_config", payload=(await ok(admin, "raw_config"))["payload"])
 
         assert response["error"]["code"] == "publish_failed"
         assert entry.runtime_data.bridge.stats["publish_errors"] == before + 1
@@ -1864,7 +2100,7 @@ class TestLogModule:
     """``log.py`` — message log + live subscription."""
 
     async def test_message_log_and_clear(self, admin: Any, transport: RecordingTransport) -> None:
-        await ok(admin, "send_raw_config", payload='{"devices": []}')
+        await ok(admin, "send_raw_config", payload=(await ok(admin, "raw_config"))["payload"])
         messages = (await ok(admin, "message_log"))["messages"]
         assert [message["direction"] for message in messages] == ["out"]
 
@@ -1882,7 +2118,8 @@ class TestLogModule:
         assert snapshot_event["type"] == "event"
         assert snapshot_event["event"]["snapshot"] == []
 
-        await admin.send_json_auto_id({"type": f"{SBER_PREFIX}send_raw_config", "payload": '{"devices": []}'})
+        payload = (await ok(admin, "raw_config"))["payload"]
+        await admin.send_json_auto_id({"type": f"{SBER_PREFIX}send_raw_config", "payload": payload})
         frames = [await admin.receive_json() for _ in range(2)]
         streamed = [frame for frame in frames if frame["type"] == "event"]
         assert [frame["event"]["message"]["direction"] for frame in streamed] == ["out"]
@@ -2147,6 +2384,7 @@ VALID_PAYLOADS: dict[str, dict[str, Any]] = {
     "add_selection": {"selection": {PUMP: "0" * 64}},
     "save_label_rules": {"rules": {"labels": [], "parents": False, "excluded": [], "keep": []}, "revision": "0" * 64},
     "remove_entities": {"entity_ids": [LAMP]},
+    "set_publication": {"entity_id": LAMP, "enabled": False, "active_count": 1},
     "set_override": {"entity_id": LAMP, "category": "led_strip"},
     "update_gate_options": {"entity_id": LAMP, "invert_contact": True},
     "update_entity_options": {"entity_id": LAMP, "options": {"invert_contact": True}},
@@ -3559,3 +3797,79 @@ class TestOptionsFlowAppliesLiveChangesWithoutReload:
         assert entry.state is ConfigEntryState.LOADED
         assert entry.runtime_data.bridge is not bridge_before
         assert entry.runtime_data.bridge.enabled_entity_ids == [LAMP, PUMP]
+
+
+@pytest.mark.parametrize("apply_labels", [False, True])
+async def test_single_meter_belongs_to_second_outlet_even_if_first_is_reviewed_alone(hass, admin, entry, apply_labels):
+    registry = er.async_get(hass)
+    device_id = registry.async_get(PUMP).device_id
+    tag = lr.async_get(hass).async_create("Strip test").label_id
+    for channel in ("strip_l1", "strip_l10"):
+        outlet = registry.async_get_or_create(
+            "switch",
+            "test_devices",
+            channel,
+            suggested_object_id=channel,
+            device_id=device_id,
+            original_device_class="outlet",
+        )
+        registry.async_update_entity(outlet.entity_id, labels={tag})
+        hass.states.async_set(outlet.entity_id, "on")
+    meter = registry.async_get_or_create(
+        "sensor",
+        "test_devices",
+        "strip_l10_power",
+        suggested_object_id="strip_l10_power",
+        device_id=device_id,
+        original_device_class="power",
+    ).entity_id
+    if apply_labels:
+        await _apply_rules(admin, [tag])
+        assert entry.options[CONF_ENTITY_LINKS] == {"switch.strip_l10": {"power": meter}}
+        return
+    snapshot = await ok(admin, "list_selection")
+    channels = {row["entity_id"]: row for row in snapshot["channels"]}
+    first = channels["switch.strip_l1"]
+    power = first["link_slots"]["power"]
+    assert power["native"] == [meter]
+    assert power["suggested"] is None
+    assert power["suggestion_reason"] == "ambiguous"
+    assert channels["switch.strip_l10"]["link_slots"]["power"]["suggested"] == meter
+    # An explicit review may intentionally override the suggestion.
+    await ok(
+        admin,
+        "add_selection",
+        selection={"switch.strip_l1": first["revision"]},
+        links={"switch.strip_l1": {meter: snapshot["companions"][meter]["revision"]}},
+    )
+    assert entry.options[CONF_ENTITY_LINKS]["switch.strip_l1"] == {"power": meter}
+
+
+async def test_new_outlet_invalidates_previously_unambiguous_meter(hass, admin, entry):
+    """An old preview cannot auto-assign a meter that is now shared by two outlets."""
+    registry = er.async_get(hass)
+    device_id = registry.async_get(PUMP).device_id
+    meter = registry.async_get_or_create(
+        "sensor",
+        "test_devices",
+        "common_power",
+        suggested_object_id="common_power",
+        device_id=device_id,
+        original_device_class="power",
+    ).entity_id
+    snapshot = await ok(admin, "list_selection")
+    pump = next(row for row in snapshot["channels"] if row["entity_id"] == PUMP)
+    assert pump["link_slots"]["power"]["suggested"] == meter
+
+    registry.async_get_or_create(
+        "switch", "test_devices", "new_outlet", device_id=device_id, suggested_object_id="new_outlet"
+    )
+    result = await call(
+        admin,
+        "add_selection",
+        selection={PUMP: pump["revision"]},
+        links={PUMP: {meter: snapshot["companions"][meter]["revision"]}},
+    )
+    assert result["error"]["code"] == "selection_changed"
+    assert entry.options[CONF_EXPOSED_ENTITIES] == [LAMP]
+    assert PUMP not in entry.options.get(CONF_ENTITY_LINKS, {})

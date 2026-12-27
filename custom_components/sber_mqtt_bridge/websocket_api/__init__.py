@@ -51,6 +51,7 @@ from .entities import (
     ws_add_entities,
     ws_clear_all,
     ws_remove_entities,
+    ws_set_publication,
     ws_set_type_override,
     ws_update_entity_options,
     ws_update_gate_options,
@@ -135,6 +136,7 @@ __all__ = [
     "ws_send_raw_config",
     "ws_send_raw_state",
     "ws_set_entity_links",
+    "ws_set_publication",
     "ws_set_type_override",
     "ws_subscribe_messages",
     "ws_subscribe_state_diffs",
@@ -169,6 +171,7 @@ _COMMANDS = (
     # Entity management (raw / fallback)
     ws_add_entities,
     ws_remove_entities,
+    ws_set_publication,
     ws_set_type_override,
     ws_update_entity_options,
     ws_update_gate_options,

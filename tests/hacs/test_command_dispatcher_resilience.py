@@ -26,6 +26,7 @@ import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from _task_stub import unscheduled_task
 from homeassistant.core import Context
 
 from custom_components.sber_mqtt_bridge.const import (
@@ -52,6 +53,7 @@ def _make_entry(options: dict | None = None) -> MagicMock:
 
 def _make_bridge() -> SberBridge:
     hass = MagicMock()
+    hass.async_create_task = MagicMock(side_effect=unscheduled_task)
     hass.config.location_name = "My Home"
     hass.services = MagicMock()
     hass.services.async_call = AsyncMock()
@@ -136,14 +138,10 @@ class TestBatchFailureIsolation:
             ("switch", "turn_on", "switch.c"),
         ]
 
-        # The echo ack still went out and covers the whole batch (the broken
-        # entity's state snapshot works — only its command processing is broken).
+        # Failed calls must not be echoed as accepted or scheduled for confirmation.
         published = _publishes(bridge, "up/status")
-        assert published, "Echo ack must still be published after a per-entity failure"
-        assert {"switch.a", "switch.b", "switch.c"} <= set(published[0]["devices"])
-
-        # Delayed confirms are scheduled for all commanded entities.
-        assert set(bridge._confirm_tasks) == {"switch.a", "switch.b", "switch.c"}
+        assert set(published[0]["devices"]) == {"switch.a", "switch.c"}
+        assert set(bridge._confirm_tasks) == {"switch.a", "switch.c"}
         for task in bridge._confirm_tasks.values():
             assert not task.done(), "Confirm task must be alive (10s delay)"
 

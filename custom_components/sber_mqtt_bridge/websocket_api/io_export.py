@@ -17,7 +17,9 @@ from ..const import (
     CONF_ENTITY_TYPE_OVERRIDES,
     CONF_EXPOSED_ENTITIES,
     CONF_LABEL_RULES,
+    CONF_PAUSED_ENTITIES,
 )
+from ..publication import save_paused
 from ._common import (  # noqa: F401 — get_bridge/get_config_entry re-exported for test patching
     ENTITY_OPTIONS_SCHEMA,
     OVERRIDABLE_CATEGORIES,
@@ -35,6 +37,7 @@ _LOGGER = logging.getLogger(__name__)
 IMPORT_CONFIG_SCHEMA = vol.Schema(
     {
         vol.Optional("exposed_entities"): [cv.entity_id],
+        vol.Optional("paused_entities"): [cv.entity_id],
         vol.Optional("type_overrides"): vol.Schema({cv.entity_id: vol.In(OVERRIDABLE_CATEGORIES)}),
         vol.Optional("redefinitions"): vol.Schema(
             # strict ``str`` — cv.string would coerce numbers into strings
@@ -89,6 +92,7 @@ async def ws_export(
         msg["id"],
         {
             "version": 3,
+            **({"paused_entities": list(paused)} if (paused := entry.options.get(CONF_PAUSED_ENTITIES)) else {}),
             "exposed_entities": list(entry.options.get(CONF_EXPOSED_ENTITIES, [])),
             "type_overrides": dict(entry.options.get(CONF_ENTITY_TYPE_OVERRIDES, {})),
             "redefinitions": dict(entry.options.get("redefinitions", {})),
@@ -134,6 +138,12 @@ async def ws_import(
         new_options[CONF_EXPOSED_ENTITIES] = config["exposed_entities"]
         # Portable snapshots contain manual choices, never another HA installation’s live rules.
         new_options.pop(CONF_LABEL_RULES, None)
+    if "paused_entities" in config or "exposed_entities" in config:
+        paused = set(config.get("paused_entities", []))
+        if not paused.issubset(new_options.get(CONF_EXPOSED_ENTITIES, ())):
+            connection.send_error(msg["id"], "invalid_config", "Paused devices must be selected")
+            return
+        save_paused(new_options, paused)
     if "type_overrides" in config:
         new_options[CONF_ENTITY_TYPE_OVERRIDES] = config["type_overrides"]
     if "redefinitions" in config:

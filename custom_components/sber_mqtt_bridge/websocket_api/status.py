@@ -14,14 +14,16 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
 
 from ..conflict import detect_conflicts
-from ..const import CONF_HUB_AUTO_PARENT, CONF_LABEL_RULES, CONF_SBER_LOGIN, SETTINGS_DEFAULTS
+from ..const import CONF_EXPOSED_ENTITIES, CONF_HUB_AUTO_PARENT, CONF_LABEL_RULES, CONF_SBER_LOGIN, SETTINGS_DEFAULTS
 from ..message_logger import last_error_moment, parse_sber_error
+from ..publication import active_entity_ids
 from ._common import (  # noqa: F401 — get_bridge re-exported for test patching
     WS_ENTITY_ID,
     get_bridge,
     get_config_entry,
     requires_bridge,
 )
+from .export_issues import export_issues
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -147,7 +149,11 @@ async def ws_get_status(
     # a while after every boot (issue #57).  Only entities the cloud has
     # never once been seen to know are a real problem.
     never_confirmed = bridge.never_confirmed_entities
+    options = entry.options if entry else {}
+    missing = export_issues(hass, options)
     issues: list[str] = []
+    if missing:
+        issues.append(f"{len(missing)} missing export reference(s)")
     if never_confirmed:
         issues.append(f"{len(never_confirmed)} entities never confirmed by Sber")
     if stats.get("errors_from_sber", 0) > 0:
@@ -175,7 +181,7 @@ async def ws_get_status(
 
     if not bridge.is_connected:
         health_score = "unhealthy"
-    elif never_confirmed or conflicts or stats.get("errors_from_sber", 0) > 0:
+    elif missing or never_confirmed or conflicts or stats.get("errors_from_sber", 0) > 0:
         health_score = "degraded"
     else:
         health_score = "healthy"
@@ -189,6 +195,10 @@ async def ws_get_status(
             "connection_error": bridge.connection_error,
             "stats": stats,
             "last_error": last_error,
+            "configured_count": len(options.get(CONF_EXPOSED_ENTITIES, [])),
+            "export_issues": missing,
+            "active_count": len(active_entity_ids(options)),
+            "paused_entities": export_issues(hass, options, paused=True),
             "entities_count": bridge.entities_count,
             "unacknowledged": unack,
             "cloud_known": bridge.cloud_known_entities,

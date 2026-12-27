@@ -27,10 +27,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import aiomqtt
+from salute_mqtt_client.publication import ConfigBlocked, Snapshot, encode_devices
 
 from .sber_protocol import (
-    build_devices_list_json,
     build_states_list_json,
+    describe_devices,
 )
 
 if TYPE_CHECKING:
@@ -63,6 +64,9 @@ class ConfigPublishContext:
 
     ha_serial_prefix: str | None
     """Per-HA loop-detection marker, or ``None`` when the feature is off."""
+
+    expected_ids: tuple[str, ...] | None = None
+    clear: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +133,7 @@ class SberPublisher:
         self._deps = deps
         self._last_config_publish_time: float | None = None
         self._last_config_payload: str | None = None
+        self.config_blocked = False
         """Last payload actually sent — used to skip identical republishes."""
         """Monotonic timestamp of the most recent successful config publish."""
 
@@ -389,7 +394,7 @@ class SberPublisher:
         if not echo_devices:
             return
 
-        payload = json.dumps({"devices": echo_devices})
+        payload = encode_devices(echo_devices)
         topic = f"{deps.root_topic}/up/status"
         if not await self._publish_logged(topic, payload, "command echo"):
             return
@@ -502,12 +507,13 @@ class SberPublisher:
         audit), and emits the DevTools log entry.
         """
         deps = self._deps
+        self.config_blocked = False
         if not deps.is_connected():
             return False
 
         ids_to_publish = entity_ids or deps.get_enabled_entity_ids()
         ctx = deps.get_config_context()
-        payload, _config_valid, invalid_ids = build_devices_list_json(
+        devices, config_valid, invalid_ids = describe_devices(
             deps.get_entities(),
             ids_to_publish,
             deps.get_redefinitions(),
@@ -516,13 +522,22 @@ class SberPublisher:
             auto_parent_id=ctx.auto_parent_id,
             ha_serial_prefix=ctx.ha_serial_prefix,
         )
-        if invalid_ids:
-            deps.stats.validation_failures = invalid_ids
-            _LOGGER.warning(
-                "%d devices excluded from config (validation failed): %s",
-                len(invalid_ids),
-                ", ".join(invalid_ids),
+        deps.stats.validation_failures = invalid_ids
+        expected = ctx.expected_ids if ctx.expected_ids is not None else tuple(deps.get_enabled_entity_ids())
+        try:
+            payload = Snapshot(
+                devices[1:], expected, hub=devices[0], ready=config_valid and not invalid_ids, clear=ctx.clear
+            ).encode()
+        except ConfigBlocked as exc:
+            self.config_blocked = True
+            log = _LOGGER.warning if expected else _LOGGER.debug
+            log(
+                "Config withheld (%s), invalid IDs %s, missing IDs %s",
+                exc,
+                invalid_ids,
+                sorted(set(expected) - {device["id"] for device in devices}),
             )
+            return False
         topic = f"{deps.root_topic}/up/config"
         if not force and payload == self._last_config_payload:
             # Byte-identical to what Sber already has.  Several triggers can
@@ -554,13 +569,5 @@ class SberPublisher:
         # above; what is left here never had state, so the payload builder
         # skipped it silently.  Say which, so "the panel counts fewer
         # devices than I exposed" has an answer in the log.
-        skipped = set(ids_to_publish) - set(published_ids) - set(invalid_ids)
-        if skipped:
-            _LOGGER.info(
-                "%d exposed device(s) had no state and stayed out of the config: %s",
-                len(skipped),
-                ", ".join(sorted(skipped)),
-            )
-
         deps.on_config_published(published_ids)
         return True

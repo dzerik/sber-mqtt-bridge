@@ -27,15 +27,15 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
-from custom_components.sber_mqtt_bridge._generated.feature_types import FEATURE_TYPES
-from custom_components.sber_mqtt_bridge._generated.obligatory_features import (
+from salute_c2c_spec._generated.feature_types import FEATURE_TYPES
+from salute_c2c_spec._generated.obligatory_features import (
     CATEGORY_OBLIGATORY_FEATURES,
 )
-from custom_components.sber_mqtt_bridge._generated.reference_values import (
+from salute_c2c_spec._generated.reference_values import (
     FEATURE_ENUM_VALUES,
     FEATURE_RANGES,
 )
+
 from custom_components.sber_mqtt_bridge.devices.motion_sensor import MotionSensorEntity
 from custom_components.sber_mqtt_bridge.schema_validator import (
     EVENT_ONLY_FEATURES,

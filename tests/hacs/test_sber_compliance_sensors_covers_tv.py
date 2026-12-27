@@ -881,7 +881,7 @@ class TestSensorAirCompliance:
         and that obligatory features are present.
         """
         import json
-        from pathlib import Path
+        from importlib.resources import files
 
         entity = SensorAirEntity(self.ENTITY_DATA)
         entity.is_filled_by_state = True
@@ -900,7 +900,7 @@ class TestSensorAirCompliance:
         states = payload[self.ENTITY_ID]["states"]
         emitted = {s["key"] for s in states}
 
-        spec = json.loads(Path("tests/hacs/__snapshots__/sber_full_spec.json").read_text())
+        spec = json.loads(files("salute_c2c_spec").joinpath("sber_full_spec.json").read_text(encoding="utf-8"))
         air = spec["categories"]["sensor_air"]
         all_features = set(air["all_features"])
         obligatory = set(air["obligatory"])

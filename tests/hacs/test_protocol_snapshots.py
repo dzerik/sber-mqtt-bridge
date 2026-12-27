@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from salute_mqtt_client import Snapshot, State, encode_status
 from syrupy.assertion import SnapshotAssertion
 from syrupy.extensions.amber import AmberSnapshotExtension
 
@@ -110,8 +111,13 @@ def test_devices_list_multiple_entities(snapshot: SnapshotAssertion) -> None:
     # Hub hierarchy explicitly ON: this snapshot documents the parent_id
     # payload.  Passing the flag rather than relying on the default keeps
     # the intent visible (the default is False — see issue #44).
-    result = json.loads(build_devices_list_json(entities, enabled, auto_parent_id=True)[0])
+    wire, valid, invalid = build_devices_list_json(entities, enabled, auto_parent_id=True)
+    assert valid
+    assert not invalid
+    result = json.loads(wire)
     assert result == snapshot
+    hub, *devices = result["devices"]
+    assert Snapshot(devices, enabled, ready=True, hub=hub).encode() == wire
 
 
 def test_devices_list_without_hub_hierarchy_has_no_parent_id() -> None:
@@ -144,8 +150,12 @@ def test_states_list_multiple_entities(snapshot: SnapshotAssertion) -> None:
     entities = {"switch.lamp": relay, "sensor.temp": sensor}
     enabled = ["switch.lamp", "sensor.temp"]
 
-    result = json.loads(build_states_list_json(entities, None, enabled)[0])
+    wire, valid = build_states_list_json(entities, None, enabled)
+    assert valid
+    result = json.loads(wire)
     assert result == snapshot
+    states = [State(key, device["states"]) for key, device in result["devices"].items()]
+    assert encode_status(states) == wire
 
 
 def test_devices_list_with_redefinitions(snapshot: SnapshotAssertion) -> None:

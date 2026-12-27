@@ -885,7 +885,8 @@ class TestIntercomCompliance:
         entity = IntercomEntity(self.ENTITY_DATA)
         entity.fill_by_ha_state(self._make_ha_state())
         features = entity.get_final_features_list()
-        for feat in ("online", "incoming_call", "reject_call", "unlock"):
+        assert "reject_call" not in features
+        for feat in ("online", "unlock"):
             assert feat in features, f"Missing feature: {feat}"
         assert "on_off" not in features
 
@@ -1186,6 +1187,17 @@ class TestHeatingSetpoints:
             (5, 30, 0.5, {"integer_value": 215}, None),
             (5, 30, 0.5, {"type": "FLOAT", "integer_value": 21.5}, None),
             (5, 30, 0.5, {"integer_value": "21", "float_value": 21.5}, None),
+            (5, 30, 0.5, {"type": "INTEGER", "float_value": 25.5, "integer_value": "25", "colour_value": {}}, 25.5),
+            (5, 30, 0.5, {"type": "FLOAT", "integer_value": "21", "float_value": 21.5}, 21.5),
+            (5, 30, 0.5, {"type": "BOOL", "integer_value": "21", "float_value": 21}, None),
+            (5, 30, 0.5, {"type": "INTEGER", "integer_value": "21", "float_value": False}, None),
+            (5, 30, 0.5, {"type": "INTEGER", "integer_value": "21", "float_value": "nan"}, None),
+            (5, 30, 0.5, {"type": "INTEGER", "integer_value": 21.5, "float_value": 21.5}, None),
+            (5, 30, 0.5, {"type": "INTEGER", "float_value": 27, "integer_value": "27", "colour_value": {}}, 27.0),
+            (5, 30, 0.5, {"type": "INTEGER", "float_value": 0, "integer_value": "22"}, 22.0),
+            (5, 30, 0.5, {"type": "FLOAT", "float_value": 22.5, "integer_value": "0"}, 22.5),
+            (5, 30, 0.5, {"type": "INTEGER", "integer_value": "21", "float_value": 24.5}, None),
+            (5, 30, 1, {"type": "INTEGER", "float_value": 25.5, "integer_value": "25"}, None),
             (5, 30, 0.5, {"float_value": "nan"}, None),
             (5, 30, 0.5, {"integer_value": "inf"}, None),
             (5, 30, 0.5, {"integer_value": 10**400}, None),

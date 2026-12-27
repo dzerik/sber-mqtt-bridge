@@ -20,13 +20,12 @@ import math
 from typing import Any
 
 import pytest
-
-from custom_components.sber_mqtt_bridge._generated.feature_types import FEATURE_TYPES
-from custom_components.sber_mqtt_bridge._generated.value_envelope import (
+from salute_c2c_spec._generated.feature_types import FEATURE_TYPES
+from salute_c2c_spec._generated.value_envelope import (
     VALUE_FIELD_BY_TYPE,
     VALUE_FIELD_JSON_TYPES,
 )
-from custom_components.sber_mqtt_bridge.sber_models import (
+from salute_c2c_spec.sber_models import (
     _VALUE_BUILDERS,
     SberState,
     make_bool_value,

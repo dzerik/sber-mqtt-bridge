@@ -7,11 +7,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from _ws_dispatch import dispatch
-
-from custom_components.sber_mqtt_bridge._generated.feature_labels import (
+from salute_c2c_spec._generated.feature_labels import (
     FEATURE_ENUM_LABELS,
     FEATURE_TITLES_RU,
 )
+
 from custom_components.sber_mqtt_bridge.message_logger import MessageLogger, last_error_moment, parse_sber_error
 from custom_components.sber_mqtt_bridge.websocket_api.reference import LABEL_LANGUAGE, ws_feature_labels
 from custom_components.sber_mqtt_bridge.websocket_api.status import ws_get_status

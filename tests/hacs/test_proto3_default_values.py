@@ -11,10 +11,11 @@ of silently dropping the command.
 
 import unittest
 
+from salute_c2c_spec.sber_models import normalize_sber_value
+
 from custom_components.sber_mqtt_bridge.devices.curtain import CurtainEntity
 from custom_components.sber_mqtt_bridge.devices.light import LightEntity
 from custom_components.sber_mqtt_bridge.devices.tv import TvEntity
-from custom_components.sber_mqtt_bridge.sber_models import normalize_sber_value
 
 
 class TestNormalizeSberValue(unittest.TestCase):

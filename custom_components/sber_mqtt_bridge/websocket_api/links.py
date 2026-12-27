@@ -18,7 +18,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 
 from ..const import CONF_ENTITY_LINKS, CONF_EXPOSED_ENTITIES
-from ..device_grouper import select_native_links
+from ..linking import LinkIndex
 from ._common import (  # noqa: F401 — get_config_entry re-exported for test patching
     WS_ENTITY_ID,
     apply_entity_changes,
@@ -26,6 +26,7 @@ from ._common import (  # noqa: F401 — get_config_entry re-exported for test p
     get_config_entry,
     requires_entry,
 )
+from .export_issues import ISSUE_SCHEMA, export_issues
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ _LOGGER = logging.getLogger(__name__)
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "sber_mqtt_bridge/set_entity_links",
+        vol.Optional("expected_issue"): ISSUE_SCHEMA,
         vol.Required("entity_id"): WS_ENTITY_ID,
         # role -> linked entity_id; values are validated as entity ids so
         # arbitrary strings / nested structures cannot poison entry.options.
@@ -57,6 +59,17 @@ async def ws_set_entity_links(
         return
 
     existing_links = dict(entry.options.get(CONF_ENTITY_LINKS, {}))
+    if (expected := msg.get("expected_issue")) is not None:
+        remaining = dict(existing_links.get(entity_id, {}))
+        if (
+            expected["kind"] != "missing_link"
+            or expected["entity_id"] != entity_id
+            or expected not in export_issues(hass, entry.options)
+            or remaining.pop(expected["role"], None) != expected["linked_id"]
+            or remaining != new_links
+        ):
+            connection.send_error(msg["id"], "stale_export", "The linked entities have changed")
+            return
     for linked_id in new_links.values():
         if linked_id in existing_links:
             connection.send_error(
@@ -105,7 +118,16 @@ async def ws_auto_link_all(
     all_links: dict[str, dict[str, str]] = dict(entry.options.get(CONF_ENTITY_LINKS, {}))
     linked_count = 0
 
-    for primary_id, primary_entity in bridge.entities.items():
+    # Resolve against one snapshot. A saved manual choice wins, even when
+    # its original owner is not currently loaded.
+    reserved = {sensor for bindings in all_links.values() for sensor in bindings.values()}
+    exposed = set(entry.options.get(CONF_EXPOSED_ENTITIES, ()))
+    index = LinkIndex()
+    for item in entity_reg.entities.values():
+        if not item.disabled:
+            index.add(item, available=item.entity_id not in exposed and item.entity_id not in reserved)
+
+    for primary_id, primary_entity in sorted(bridge.entities.items()):
         primary_reg = entity_reg.async_get(primary_id)
         if not primary_reg or not primary_reg.device_id:
             continue
@@ -116,24 +138,10 @@ async def ws_auto_link_all(
         if not linkable_roles:
             continue
 
-        # Same-device siblings only: an entity of another HA device may
-        # measure a completely different appliance, so it is never
-        # auto-linked (the wizard offers those as an opt-in choice).
-        siblings = [
-            e
-            for e in entity_reg.entities.values()
-            if e.device_id == primary_reg.device_id and e.entity_id != primary_id and not e.disabled
-        ]
-        # Shared with the wizard so both agree which sensor belongs to
-        # which channel of a multi-gang device (issue: energy monitoring
-        # power strips expose one power sensor per outlet).
-        new_links = select_native_links(
-            primary_entity_id=primary_id,
-            siblings=siblings,
-            accepted_roles=linkable_roles,
-        )
-
+        suggestions = index.select(primary_id, primary_reg.device_id, linkable_roles)
+        new_links = {role: sensor for role, sensor in suggestions.items() if sensor not in reserved}
         if new_links:
+            reserved.update(new_links.values())
             all_links[primary_id] = new_links
             linked_count += len(new_links)
 
