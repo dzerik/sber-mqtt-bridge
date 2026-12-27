@@ -18,7 +18,6 @@
           'model': 'VHub',
         }),
         'name': 'Home Assistant Bridge',
-        'room': 'Мой дом',
         'sw_version': '1.0.0',
       }),
       dict({
@@ -84,7 +83,6 @@
           'model': 'VHub',
         }),
         'name': 'Home Assistant Bridge',
-        'room': 'Мой дом',
         'sw_version': '1.0.0',
       }),
       dict({
@@ -128,7 +126,6 @@
       'model': 'VHub',
     }),
     'name': 'Home Assistant Bridge',
-    'room': 'Мой дом',
     'sw_version': '1.0.0',
   })
 # ---
@@ -152,6 +149,17 @@
 # name: test_states_list_multiple_entities
   dict({
     'devices': dict({
+      'root': dict({
+        'states': list([
+          dict({
+            'key': 'online',
+            'value': dict({
+              'bool_value': True,
+              'type': 'BOOL',
+            }),
+          }),
+        ]),
+      }),
       'sensor.temp': dict({
         'states': list([
           dict({

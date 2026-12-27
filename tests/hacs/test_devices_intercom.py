@@ -170,3 +170,20 @@ class TestIntercomProcessCmd(unittest.TestCase):
         entity = self._make_entity()
         result = entity.process_cmd({"states": [{"key": "unlock", "value": {"type": "BOOL", "bool_value": True}}]})
         self.assertEqual(result, [])
+
+    def test_unlock_requires_explicit_unlock_value(self):
+        """Other or missing enum values must never operate a door."""
+        for domain in ("button", "lock", "switch"):
+            entity = IntercomEntity({"entity_id": f"{domain}.entry", "name": "Entry"})
+            for value in ({"type": "ENUM"}, {"type": "ENUM", "enum_value": "lock"}, {"type": "BOOL"}):
+                with self.subTest(domain=domain, value=value):
+                    self.assertEqual(entity.process_cmd({"states": [{"key": "unlock", "value": value}]}), [])
+
+    def test_cmd_unlock_on_button_uses_button_press(self):
+        """unlock ENUM command on a button-backed intercom maps to button.press."""
+        entity = IntercomEntity({"entity_id": "button.intercom_open", "name": "Intercom Open"})
+        entity.fill_by_ha_state({"entity_id": "button.intercom_open", "state": "unknown", "attributes": {}})
+        result = entity.process_cmd({"states": [{"key": "unlock", "value": {"type": "ENUM", "enum_value": "unlock"}}]})
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["url"]["service"], "press")
+        self.assertEqual(result[0]["url"]["domain"], "button")

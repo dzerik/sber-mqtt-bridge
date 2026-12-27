@@ -19,3 +19,6 @@ playwright==1.58.0
 # красит CI без изменений в коде.  Версия совпадает с проверенной локально;
 # обновлять вместе с правками найденных ошибок.
 mypy==1.19.1
+
+# The HA test plugin still patches habluetooth.util.recover_adapter.
+habluetooth<10

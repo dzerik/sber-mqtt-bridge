@@ -16,7 +16,7 @@ from .sber_models import validate_config_payload, validate_device, validate_stat
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSION = "1.64.0"
+VERSION = "1.64.1"
 """Protocol version string included in the hub device descriptor."""
 
 
@@ -43,7 +43,6 @@ def build_hub_device(
         "name": "Home Assistant Bridge",
         "default_name": "HA-SberBridge Hub",
         "home": home or "Мой дом",
-        "room": room or "Мой дом",
         "hw_version": version,
         "sw_version": version,
         "model": {
@@ -55,6 +54,8 @@ def build_hub_device(
             "features": ["online"],
         },
     }
+    if room:
+        descriptor["room"] = room
     if ha_serial_prefix:
         descriptor["partner_meta"] = {"ha_serial_number": f"ha-{ha_serial_prefix}"}
     return descriptor
@@ -133,9 +134,7 @@ def build_devices_list_json(
         ``invalid_entity_ids`` lists entities that failed per-device
         validation and were excluded from the payload.
     """
-    device_list: dict[str, Any] = {
-        "devices": [build_hub_device(home=default_home, room=default_room, ha_serial_prefix=ha_serial_prefix)]
-    }
+    device_list: dict[str, Any] = {"devices": [build_hub_device(home=default_home, ha_serial_prefix=ha_serial_prefix)]}
     invalid_ids: list[str] = []
 
     for entity_id in enabled_entity_ids:
@@ -223,10 +222,10 @@ def build_states_list_json(
     """
     states: dict[str, Any] = {"devices": {}}
 
-    if entity_ids is None or len(entity_ids) == 0:
-        entity_ids = enabled_entity_ids or list(entities.keys())
+    full_publish = not entity_ids
+    target_ids = entity_ids or enabled_entity_ids or list(entities)
 
-    for entity_id in entity_ids:
+    for entity_id in target_ids:
         entity = entities.get(entity_id)
         if entity is None:
             continue
@@ -241,12 +240,13 @@ def build_states_list_json(
         except (TypeError, ValueError, KeyError, AttributeError):
             _LOGGER.exception("Error building Sber current state for %s", entity_id)
 
-    if not states["devices"]:
-        # Fallback: report hub as online but with no device states.
-        # This happens when no entities have state yet (e.g. all unavailable).
+    if full_publish or "root" in target_ids or not states["devices"]:
+        # Always report the virtual hub online on full/root status publishes
+        # once any entity is configured (#102), and keep the empty-bridge
+        # fallback when no child entity has a publishable state yet.
         has_entities = bool(entities)
-        states["devices"] = {
-            "root": {"states": [{"key": "online", "value": {"type": "BOOL", "bool_value": has_entities}}]}
+        states["devices"]["root"] = {
+            "states": [{"key": "online", "value": {"type": "BOOL", "bool_value": has_entities}}]
         }
 
     valid = validate_status_payload(states)
