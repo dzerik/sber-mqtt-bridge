@@ -21,6 +21,7 @@ from homeassistant.helpers.event import async_call_later
 
 from .const import CONF_ENTITY_LINKS, CONF_ENTITY_TYPE_OVERRIDES, CONF_EXPOSED_ENTITIES, CONF_LABEL_RULES
 from .device_grouper import effective_device_class, select_native_links
+from .entity_defaults import apply_new_sensor_defaults
 from .entity_selection import DOMAIN_PRIORITY, SelectionCatalog, available_for_export, linked_entity_ids
 from .sber_entity_map import build_probe_entity
 
@@ -93,6 +94,7 @@ class LabelPlan:
             options.pop(CONF_LABEL_RULES, None)
         if changed:
             options[CONF_EXPOSED_ENTITIES] = self.exposed
+            apply_new_sensor_defaults(hass, entry.options, options)
             options[CONF_ENTITY_LINKS] = self.links
         hass.config_entries.async_update_entry(entry, options=options)
         if changed and not starting:

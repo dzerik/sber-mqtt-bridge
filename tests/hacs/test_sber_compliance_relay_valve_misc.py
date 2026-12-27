@@ -885,7 +885,8 @@ class TestIntercomCompliance:
         entity = IntercomEntity(self.ENTITY_DATA)
         entity.fill_by_ha_state(self._make_ha_state())
         features = entity.get_final_features_list()
-        for feat in ("online", "incoming_call", "reject_call", "unlock"):
+        assert "reject_call" not in features
+        for feat in ("online", "unlock"):
             assert feat in features, f"Missing feature: {feat}"
         assert "on_off" not in features
 

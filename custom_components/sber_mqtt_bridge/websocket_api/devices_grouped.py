@@ -28,6 +28,7 @@ from ..const import (
 )
 from ..device_grouper import HaDeviceGrouper, effective_device_class
 from ..devices.base_entity import resolve_link_role
+from ..entity_defaults import apply_new_sensor_defaults
 from ..entity_selection import available_for_export, linked_entity_ids
 from ..sber_entity_map import (
     CATEGORY_DOMAIN_MAP,
@@ -389,6 +390,7 @@ async def ws_add_ha_device(
         name=(msg.get("name") or "").strip(),
         room=(msg.get("room") or "").strip(),
     )
+    apply_new_sensor_defaults(hass, entry.options, new_options)
     hass.config_entries.async_update_entry(entry, options=new_options)
     # Applied to the running bridge rather than by reloading the entry: a
     # reload would drop the MQTT session and remove the sidebar panel

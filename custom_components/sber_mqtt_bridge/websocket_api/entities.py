@@ -30,6 +30,7 @@ from ..devices.gate import (
     GATE_OPTION_TRAVEL_TIME,
     IMPULSE_SERVICE_OPTIONS,
 )
+from ..entity_defaults import apply_new_sensor_defaults
 from ..entity_selection import linked_entity_ids
 from ..label_rules import manual_selection
 from ._common import (  # noqa: F401 — get_bridge / get_config_entry re-exported for test patching
@@ -119,6 +120,7 @@ def add_entities(
     if added:
         new_options = dict(entry.options)
         new_options[CONF_EXPOSED_ENTITIES] = current
+        apply_new_sensor_defaults(hass, entry.options, new_options)
         if links is not None:
             saved = dict(entry.options.get(CONF_ENTITY_LINKS, {}))
             for eid in added:
