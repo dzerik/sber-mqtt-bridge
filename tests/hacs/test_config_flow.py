@@ -454,3 +454,37 @@ async def test_same_account_in_two_open_forms_is_refused_in_the_second(hass: Hom
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_in_progress"
     assert hass.config_entries.async_entries(DOMAIN) == []
+
+
+async def test_reconfigure_validates_before_replacing_password(hass, no_real_setup):
+    """Retry a rejected controller password without losing the existing export."""
+    options = {"sber_trusted_certificate": "trusted PEM", "exposed_entities": ["light.lamp"]}
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_USER_INPUT, options=options, unique_id="test_user", version=3, minor_version=1
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.sber_mqtt_bridge.config_flow._validate_sber_connection",
+        side_effect=["invalid_auth", None],
+    ) as validate:
+        result = await entry.start_reconfigure_flow(hass)
+        assert result["step_id"] == "reconfigure"
+        assert not any(key.default == "test_pass" for key in result["data_schema"].schema)
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_SBER_PASSWORD: "wrong"})
+        assert result["errors"] == {"base": "invalid_auth"}
+        assert dict(entry.data) == MOCK_USER_INPUT
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_SBER_PASSWORD: "rotated"})
+        await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    validate.assert_awaited_with(
+        hass,
+        "test_user",
+        "rotated",
+        SBER_BROKER_DEFAULT,
+        SBER_PORT_DEFAULT,
+        verify_ssl=True,
+        trusted_certificate="trusted PEM",
+    )
+    assert entry.unique_id == "test_user"
+    assert dict(entry.data) == {**MOCK_USER_INPUT, CONF_SBER_PASSWORD: "rotated"}
+    assert dict(entry.options) == options

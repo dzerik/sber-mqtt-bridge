@@ -391,6 +391,9 @@ ROLE_CURRENT = LinkableRole("current", frozenset({"sensor"}), frozenset({"curren
 Home Assistant reports amperes; the conversion lives in
 :mod:`~devices.utils.electrical`."""
 
+ROLE_INCOMING_CALL = LinkableRole("incoming_call", frozenset({"binary_sensor"}), frozenset({"sound", ""}))
+"""Doorbell call signal, distinct from a door contact or motion sensor."""
+
 ROLE_OPEN_STATE = LinkableRole(
     "open_state",
     frozenset({"binary_sensor"}),

@@ -28,6 +28,16 @@
           "sber_port": "Sber MQTT broker port (default: 8883)",
           "sber_verify_ssl": "Disable only if broker uses a custom or self-signed CA certificate"
         }
+      },
+      "reconfigure": {
+        "title": "Change MQTT password",
+        "description": "Enter the new controller password for {login} from Sber Studio. Devices and settings will be kept.",
+        "data": {
+          "sber_password": "New MQTT password"
+        },
+        "data_description": {
+          "sber_password": "Use the controller password. The user password is for linking a home."
+        }
       }
     },
     "error": {
@@ -38,7 +48,8 @@
     "abort": {
       "already_configured": "This Sber account is already configured",
       "already_in_progress": "A setup for this Sber account is already in progress",
-      "reauth_successful": "Re-authentication successful"
+      "reauth_successful": "Re-authentication successful",
+      "reconfigure_successful": "MQTT password updated"
     }
   },
   "config_panel": {
@@ -669,6 +680,7 @@
       "pm10": "PM10",
       "tvoc": "TVOC",
       "hcho": "Formaldehyde",
+      "incoming_call": "Incoming call",
       "open_state": "Open state",
       "power": "Power",
       "voltage": "Voltage",

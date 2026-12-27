@@ -139,6 +139,7 @@ const ROLE_LABELS = Object.freeze({
   pm10: (hass) => t(hass, "link_role.pm10"),
   tvoc: (hass) => t(hass, "link_role.tvoc"),
   hcho: (hass) => t(hass, "link_role.hcho"),
+  incoming_call: (hass) => t(hass, "link_role.incoming_call"),
   open_state: (hass) => t(hass, "link_role.open_state"),
   power: (hass) => t(hass, "link_role.power"),
   voltage: (hass) => t(hass, "link_role.voltage"),

@@ -742,6 +742,19 @@ class TestDevicesGroupedModule:
         assert device["primary"]["entity_id"] == LAMP
         assert device["already_exposed"] is True
 
+    async def test_temperature_wizard_preserves_legacy_model(self, hass, admin, entry):
+        """Editing a legacy export must not implicitly change its Sber model."""
+        await ok(admin, "import", config={"exposed_entities": [LAMP_TEMP]})
+        await hass.async_block_till_done()
+        await ok(
+            admin,
+            "add_ha_device",
+            device_id=er.async_get(hass).async_get(LAMP_TEMP).device_id,
+            primary_entity_id=LAMP_TEMP,
+            category="sensor_temp",
+        )
+        assert "temp_unit_view" not in entry.options.get("gate_options", {}).get(LAMP_TEMP, {})
+
     async def test_add_ha_device_persists_options(
         self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry
     ) -> None:
@@ -1141,6 +1154,7 @@ class TestLabelExport:
         dr.async_get(hass).async_update_device(device, labels={tag})
         result = await _apply_rules(admin, [tag], parents=True)
         assert result["added"] == [LAMP_TEMP]
+        assert entry.options["gate_options"][LAMP_TEMP]["temp_unit_view"] is False
         rows = {r["entity_id"]: r for r in result["rows"]}
         assert rows[humidity.entity_id]["reason"] == "linked"
         assert rows[service.entity_id]["reason"] == "config"
@@ -1493,6 +1507,17 @@ class TestEntitiesModule:
     persisted the change but skipped applying it would answer
     ``success`` while the bridge kept publishing the old device set.
     """
+
+    async def test_new_temperature_sensor_omits_display_scale(self, hass, admin, entry):
+        """New sensors do not advertise a switchable display unless explicitly enabled."""
+        await ok(admin, "add_entities", entity_ids=[LAMP_TEMP])
+        await hass.async_block_till_done()
+        assert entry.options["gate_options"][LAMP_TEMP]["temp_unit_view"] is False
+        sensor = entry.runtime_data.bridge.entities[LAMP_TEMP]
+        assert "temp_unit_view" not in sensor.get_final_features_list()
+        await ok(admin, "update_entity_options", entity_id=LAMP_TEMP, options={"temp_unit_view": True})
+        await ok(admin, "add_entities", entity_ids=[LAMP_TEMP, PUMP])
+        assert entry.options["gate_options"][LAMP_TEMP]["temp_unit_view"] is True
 
     async def test_add_entities_extends_exposed_list(
         self, hass: HomeAssistant, admin: Any, entry: MockConfigEntry

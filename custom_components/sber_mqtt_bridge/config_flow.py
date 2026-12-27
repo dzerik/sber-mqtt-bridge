@@ -32,6 +32,9 @@ from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 
 from .const import (
@@ -53,6 +56,7 @@ from .const import (
     SBER_PORT_DEFAULT,
     SETTINGS_DEFAULTS,
 )
+from .entity_defaults import apply_new_sensor_defaults
 from .entity_selection import DOMAIN_PRIORITY, SelectionCatalog
 from .label_rules import manual_selection
 from .mqtt_errors import ERROR_CANNOT_CONNECT, ERROR_INVALID_AUTH, connection_error_key
@@ -244,30 +248,41 @@ class SberMqttBridgeConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Show re-authentication form and validate new credentials."""
-        errors: dict[str, str] = {}
+        return await self._password_step("reauth_confirm", self._get_reauth_entry(), user_input)
 
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Rotate the password for this controller without moving its export to another login."""
+        return await self._password_step("reconfigure", self._get_reconfigure_entry(), user_input)
+
+    async def _password_step(
+        self, step_id: str, entry: ConfigEntry, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        """Verify the replacement password against the configured broker and TLS policy."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            reauth_entry = self._get_reauth_entry()
             error = await _validate_sber_connection(
                 self.hass,
-                reauth_entry.data[CONF_SBER_LOGIN],
+                entry.data[CONF_SBER_LOGIN],
                 user_input[CONF_SBER_PASSWORD],
-                reauth_entry.data[CONF_SBER_BROKER],
-                reauth_entry.data[CONF_SBER_PORT],
-                verify_ssl=entry_verify_ssl(reauth_entry.data, reauth_entry.options),
-                trusted_certificate=entry_trusted_certificate(reauth_entry.data, reauth_entry.options),
+                entry.data[CONF_SBER_BROKER],
+                entry.data[CONF_SBER_PORT],
+                verify_ssl=entry_verify_ssl(entry.data, entry.options),
+                trusted_certificate=entry_trusted_certificate(entry.data, entry.options),
             )
             if error:
                 errors["base"] = error
             else:
                 return self.async_update_reload_and_abort(
-                    reauth_entry,
-                    data={**reauth_entry.data, CONF_SBER_PASSWORD: user_input[CONF_SBER_PASSWORD]},
+                    entry,
+                    data_updates={CONF_SBER_PASSWORD: user_input[CONF_SBER_PASSWORD]},
                 )
 
         return self.async_show_form(
-            step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(CONF_SBER_PASSWORD): str}),
+            step_id=step_id,
+            description_placeholders={"login": entry.data[CONF_SBER_LOGIN]},
+            data_schema=vol.Schema(
+                {vol.Required(CONF_SBER_PASSWORD): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))}
+            ),
             errors=errors,
         )
 
@@ -328,6 +343,7 @@ class SberMqttBridgeOptionsFlow(OptionsFlowWithReload):
         new_options = {**self.config_entry.options, **updates}
         if CONF_EXPOSED_ENTITIES in updates:
             selected = updates[CONF_EXPOSED_ENTITIES]
+            apply_new_sensor_defaults(self.hass, self.config_entry.options, new_options)
             if selected:
                 manual_selection(
                     new_options, set(self.config_entry.options.get(CONF_EXPOSED_ENTITIES, [])) - set(selected)

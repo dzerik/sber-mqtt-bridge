@@ -442,6 +442,7 @@ class TestRegistryConstruction:
             "hcho",
             # Reed contact of an impulse gate (issue #53).
             "open_state",
+            "incoming_call",
             # Metering sensors of a smart plug.
             "power",
             "voltage",

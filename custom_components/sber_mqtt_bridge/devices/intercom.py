@@ -1,7 +1,7 @@
 """Sber Intercom entity -- minimal implementation for intercom devices.
 
 Available only via type override (sber_category: intercom).
-Supports on/off control and read-only call/unlock features from HA attributes.
+Supports unlock and an optional incoming-call attribute or linked binary sensor.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 from ..sber_constants import SberFeature
 from ..sber_models import make_bool_value, make_state
-from .base_entity import CommandResult
+from .base_entity import ROLE_INCOMING_CALL, CommandResult
 from .on_off_entity import OnOffEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,8 +26,8 @@ class IntercomEntity(OnOffEntity):
     Maps to the Sber 'intercom' category. Available only via type override
     since there is no standard HA intercom domain.
 
-    Supports:
-    - Read-only features from HA attributes: incoming_call, reject_call, unlock
+    Only advertise the capabilities that HA can provide. The legacy reject_call
+    handler is kept for cached models, but HA has no generic rejection service.
 
     ``on_off`` is **not** advertised even though the class reuses
     :class:`~.on_off_entity.OnOffEntity`: the "Доступные функции
@@ -40,6 +40,7 @@ class IntercomEntity(OnOffEntity):
     """
 
     _supports_on_off = False
+    LINKABLE_ROLES = (ROLE_INCOMING_CALL,)
     """``intercom`` has no ``on_off`` in the Sber spec — see the class docstring."""
 
     def __init__(self, entity_data: dict) -> None:
@@ -50,6 +51,7 @@ class IntercomEntity(OnOffEntity):
         """
         super().__init__(INTERCOM_CATEGORY, entity_data)
         self._incoming_call: bool = False
+        self._has_call_attribute = False
 
     def fill_by_ha_state(self, ha_state: dict) -> None:
         """Parse HA state and update intercom attributes.
@@ -59,7 +61,21 @@ class IntercomEntity(OnOffEntity):
         """
         super().fill_by_ha_state(ha_state)
         attrs = ha_state.get("attributes", {})
-        self._incoming_call = bool(attrs.get("incoming_call", False))
+        if "incoming_call" not in self._linked_entities:
+            self._has_call_attribute |= "incoming_call" in attrs
+            self._incoming_call = attrs.get("incoming_call") in (True, "on", "true")
+
+    def update_linked_data(self, role: str, ha_state: dict) -> None:
+        """Read the selected binary sensor without generating a door command.
+
+        Args:
+            role: Link role assigned to the companion.
+            ha_state: Current state of the linked entity.
+        """
+        if role == "incoming_call":
+            self._incoming_call = ha_state.get("state") == "on"
+        else:
+            super().update_linked_data(role, ha_state)
 
     def _create_features_list(self) -> list[str]:
         """Return Sber feature list for intercom capabilities.
@@ -67,12 +83,11 @@ class IntercomEntity(OnOffEntity):
         Returns:
             List of Sber feature strings supported by this entity.
         """
-        return [
-            *super()._create_features_list(),
-            "incoming_call",
-            "reject_call",
-            "unlock",
-        ]
+        features = super()._create_features_list()
+        if self._has_call_attribute or "incoming_call" in self._linked_entities:
+            features.append("incoming_call")
+        features.append("unlock")
+        return features
 
     def _build_current_state(self) -> dict[str, dict]:
         """Build Sber current state payload with intercom attributes.
@@ -87,7 +102,8 @@ class IntercomEntity(OnOffEntity):
         """
         base = super()._build_current_state()
         states = base[self.entity_id]["states"]
-        states.append(make_state(SberFeature.INCOMING_CALL, make_bool_value(self._incoming_call)))
+        if self._has_call_attribute or "incoming_call" in self._linked_entities:
+            states.append(make_state(SberFeature.INCOMING_CALL, make_bool_value(self._incoming_call)))
         return base
 
     @property

@@ -692,6 +692,7 @@ export const EN_FALLBACK = {
   "link_role.pm10": "PM10",
   "link_role.tvoc": "TVOC",
   "link_role.hcho": "Formaldehyde",
+  "link_role.incoming_call": "Incoming call",
   "link_role.open_state": "Open state",
   "link_role.power": "Power",
   "link_role.voltage": "Voltage",
