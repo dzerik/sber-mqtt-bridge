@@ -103,8 +103,8 @@ class IntercomEntity(OnOffEntity):
         """Handle the ``unlock`` ENUM command — open the intercom lock.
 
         Per Sber docs the command carries ``enum_value: "unlock"``.  For a
-        HA ``lock`` entity this maps to ``lock.unlock``; for switch-like
-        overrides it maps to ``turn_on``.
+        HA lock this maps to ``lock.unlock``, for a button to ``button.press``,
+        and for a switch to ``switch.turn_on``.
 
         The literal ``"lock"`` domain below is *not* a hard-coded-domain
         defect: it is reached only inside the ``domain == "lock"`` branch,
@@ -117,11 +117,13 @@ class IntercomEntity(OnOffEntity):
         Returns:
             List with a single HA service call.
         """
-        if value.get("type") != "ENUM":
+        if value.get("type") != "ENUM" or value.get("enum_value") != "unlock":
             return []
         domain = self.get_entity_domain()
         if domain == "lock":
             return [self._build_service_call("lock", "unlock", self.entity_id)]
+        if domain == "button":
+            return [self._build_service_call(domain, "press", self.entity_id)]
         return [self._build_on_off_service_call(self.entity_id, domain, True)]
 
     def _cmd_reject_call(self, value: dict) -> list[CommandResult]:

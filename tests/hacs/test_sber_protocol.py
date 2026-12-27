@@ -54,6 +54,16 @@ class TestBuildHubDevice(unittest.TestCase):
         hub = build_hub_device()
         self.assertIsNotNone(hub["hw_version"])
 
+    def test_hub_omits_room_by_default(self):
+        """Hub must not send a synthetic room name unless explicitly requested (#103)."""
+        hub = build_hub_device("1.0.0", home="My Home")
+        self.assertNotIn("room", hub)
+
+    def test_hub_keeps_explicit_room(self):
+        """Keep an explicitly requested room for a standalone hub."""
+        hub = build_hub_device("1.0.0", home="My Home", room="Hallway")
+        self.assertEqual(hub["room"], "Hallway")
+
 
 class TestBuildDevicesListJson(unittest.TestCase):
     def setUp(self):
@@ -66,6 +76,15 @@ class TestBuildDevicesListJson(unittest.TestCase):
         devices = result["devices"]
         hub = devices[0]
         self.assertEqual(hub["id"], "root")
+
+    def test_only_child_gets_fallback_room(self):
+        """The HA location is a fallback for real devices, not a room for the hub."""
+        relay = RelayEntity({**RELAY_ENTITY_DATA, "area_id": None})
+        relay.fill_by_ha_state(HA_STATE_ON)
+        payload = build_devices_list_json({"switch.lamp": relay}, ["switch.lamp"], default_room="Kitchen")[0]
+        hub, lamp = json.loads(payload)["devices"]
+        self.assertNotIn("room", hub)
+        self.assertEqual(lamp["room"], "Kitchen")
 
     def test_includes_enabled_entity(self):
         result = json.loads(build_devices_list_json(self.entities, ["switch.lamp"])[0])
@@ -112,6 +131,26 @@ class TestBuildStatesListJson(unittest.TestCase):
         result = json.loads(build_states_list_json(self.entities, None, self.enabled)[0])
         self.assertIn("switch.lamp", result["devices"])
         self.assertIn("sensor.temp", result["devices"])
+        self.assertIn("root", result["devices"])
+        root_online = result["devices"]["root"]["states"][0]["value"]["bool_value"]
+        self.assertTrue(root_online)
+
+    def test_specific_entity_omits_root(self):
+        """Updating a child alone must not republish the hub."""
+        result = json.loads(build_states_list_json(self.entities, ["switch.lamp"], self.enabled)[0])
+        self.assertNotIn("root", result["devices"])
+
+    def test_explicit_root_request_reports_online(self):
+        """Refresh hub availability for both full and hub-only status requests."""
+        for ids in ([], ["root"]):
+            with self.subTest(ids=ids):
+                payload, valid = build_states_list_json(self.entities, ids, self.enabled)
+                self.assertTrue(valid)
+                devices = json.loads(payload)["devices"]
+                self.assertEqual("switch.lamp" in devices, not ids)
+                self.assertEqual(
+                    devices["root"]["states"], [{"key": "online", "value": {"type": "BOOL", "bool_value": True}}]
+                )
 
     def test_empty_returns_root(self):
         result = json.loads(build_states_list_json({}, None, [])[0])
