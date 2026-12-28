@@ -1,0 +1,23 @@
+alias: Теплее
+description: Изменить целевую температуру работающей термоголовки на полградуса
+mode: single
+variables:
+  valve: climate.bedroom
+  delta: 0.5
+sequence:
+  - variables:
+      target: "{{ state_attr(valve, 'temperature') }}"
+      low: "{{ state_attr(valve, 'min_temp') }}"
+      high: "{{ state_attr(valve, 'max_temp') }}"
+  - condition: template
+    value_template: >-
+      {{ states(valve) in ['heat', 'auto']
+         and state_attr(valve, 'target_temp_step') == 0.5
+         and target is number and low is number and high is number
+         and low <= target + delta <= high
+         and (target + delta - low) % 0.5 == 0 }}
+  - action: climate.set_temperature
+    target:
+      entity_id: "{{ valve }}"
+    data:
+      temperature: "{{ target + delta }}"
