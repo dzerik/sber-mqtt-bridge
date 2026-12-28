@@ -1,7 +1,20 @@
 # WebSocket API
 
-HA native WebSocket команды, обеспечивающие real-time данные об
-устройствах и соединении для SPA-панели `Sber Bridge`.
+Все команды `sber_mqtt_bridge/*`, включая чтение и подписки, требуют прав администратора HA.
+Они доступны через штатное соединение WebSocket Home Assistant. Дополнительная панель
+SberStack UI использует эти же команды.
+
+Запрос `{"id": 1, "type": "sber_mqtt_bridge/capabilities"}` возвращает в поле `result`
+
+```json
+{"version": 1, "ready": true, "features": ["bridge", "diagnostics"]}
+```
+
+`ready` означает, что запись интеграции загружена в HA. При отключённом MQTT параметры
+и диагностика остаются доступны. После выгрузки записи мост возвращает `ready: false`
+и пустой массив `features`. Версия 1 относится к интерфейсу обнаружения функций.
+В `preview_label_rules.rows` и `list_selection.channels` поле `platform` указывает источник
+сущности в реестре HA. Значение `sberhome` позволяет заметить повторный экспорт в тот же дом.
 
 В v1.25.1 модуль `websocket_api.py` разбит на **пакет** с несколькими
 тематическими подмодулями. В v1.26.0 добавлен `devices_grouped`

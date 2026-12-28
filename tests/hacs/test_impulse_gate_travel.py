@@ -858,6 +858,7 @@ class TestContactCancelsEmulation:
         внутри, но если мост не опубликует новое состояние, в приложении
         Салют ворота так и останутся «открывающимися».
         """
+        service_recorders(hass)
         bridge, _entity, _clock = await make_gate_bridge(hass, travel_time=TRAVEL, contact_state="off")
         await send_command(bridge, open_set_cmd("open"), hass)
         assert published_open_states(bridge)[-1] == "opening"
@@ -880,6 +881,7 @@ class TestContactCancelsEmulation:
         эмуляция умирала в первые секунды хода, а в облако уезжало
         «закрыто» на едущих воротах.
         """
+        service_recorders(hass)
         bridge, entity, _clock = await make_gate_bridge(hass, travel_time=TRAVEL, contact_state="off")
         await send_command(bridge, open_set_cmd("open"), hass)
         assert published_open_states(bridge)[-1] == "opening"
@@ -1238,6 +1240,7 @@ class TestDeferredConfirmPublication:
         ``opening``, ворота в приложении Салют останутся открывающимися
         навсегда — до следующего события геркона.
         """
+        service_recorders(hass)
         bridge, _entity, clock = await make_gate_bridge(hass, travel_time=TRAVEL, contact_state="off")
         await send_command(bridge, open_set_cmd("open"), hass)
         assert published_open_states(bridge)[-1] == "opening"

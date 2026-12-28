@@ -17,29 +17,13 @@ Design:
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from ._salute_diagnostics.advice import Finding, Verdict, evaluate
 
 if TYPE_CHECKING:
     from .sber_bridge import SberBridge
-
-Severity = Literal["error", "warning", "info", "ok"]
-Verdict = Literal["ok", "warning", "broken"]
-
-
-@dataclass(frozen=True)
-class Finding:
-    """One observation produced by a diagnostic rule."""
-
-    code: str
-    severity: Severity
-    title: str
-    detail: str
-    action: str = ""
-
-    def as_dict(self) -> dict[str, Any]:
-        """Return a JSON-serializable representation."""
-        return asdict(self)
 
 
 @dataclass
@@ -59,15 +43,6 @@ class DiagnosticReport:
             "findings": [f.as_dict() for f in self.findings],
             "summary": self.summary,
         }
-
-
-def _verdict_for(severities: list[Severity]) -> Verdict:
-    """Reduce a list of severities into a single trace-level verdict."""
-    if "error" in severities:
-        return "broken"
-    if "warning" in severities:
-        return "warning"
-    return "ok"
 
 
 def _collect_summary(bridge: SberBridge, entity_id: str) -> dict[str, Any]:
@@ -304,27 +279,13 @@ _RULES = (
 def diagnose_entity(bridge: SberBridge, entity_id: str) -> DiagnosticReport:
     """Run every diagnostic rule against ``entity_id`` and produce a report."""
     summary = _collect_summary(bridge, entity_id)
-    findings: list[Finding] = []
-    for rule in _RULES:
-        f = rule(summary)
-        if f is not None:
-            findings.append(f)
-
-    verdict = _verdict_for([f.severity for f in findings])
-    if verdict == "ok" and not findings:
-        # Signal the "all clear" state explicitly so the UI shows the
-        # green verdict rather than an empty list that looks unfinished.
-        findings.append(
-            Finding(
-                code="clean",
-                severity="ok",
-                title="No issues detected",
-                detail=(
-                    "The entity is loaded, enabled, acknowledged by Sber, "
-                    "and the latest publish passes schema validation."
-                ),
-            )
-        )
+    verdict, findings = evaluate(
+        summary,
+        _RULES,
+        clean_detail=(
+            "The entity is loaded, enabled, acknowledged by Sber, and the latest publish passes schema validation."
+        ),
+    )
     return DiagnosticReport(
         entity_id=entity_id,
         verdict=verdict,

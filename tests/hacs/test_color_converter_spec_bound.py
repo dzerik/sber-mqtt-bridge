@@ -14,11 +14,11 @@ Assistant не выталкивает результат за эти грани�
 from __future__ import annotations
 
 import pytest
+from salute_c2c_spec._generated.value_envelope import COLOUR_COMPONENT_RANGES
+from salute_c2c_spec.sber_models import SberColourValue
 
-from custom_components.sber_mqtt_bridge._generated.value_envelope import COLOUR_COMPONENT_RANGES
 from custom_components.sber_mqtt_bridge.devices.utils import color_converter
 from custom_components.sber_mqtt_bridge.devices.utils.color_converter import ColorConverter
-from custom_components.sber_mqtt_bridge.sber_models import SberColourValue
 
 
 class TestBoundsComeFromTheSpecification:

@@ -1,0 +1,16 @@
+{
+  "files": {
+    "LICENSE": "0f5d48c59716840cd2ffc85a03b34d013404a2bfc8e3c227e66f7f03559ad3bb",
+    "LICENSE.bridge": "899533ebd42d819f1c7ddaa43f81ecaed177d394fb2884b6dcd9622692e2c5a0",
+    "__init__.py": "55a965c52d71ffd0488e571b4533f73b9df691cdeff9accdc2df74693987885a",
+    "_history.py": "a6f6be08e5e03f26213d4dd60d4500bbd871830f1217730cea1875c4b7550ad6",
+    "_payload.py": "1c14cc4892216efc8fec2515054a92cd9e16b79576a3ad65416946871c33dbae",
+    "_values.py": "e6f75cb734f7abf3c9bebf341c027a62d66a32b298a1814f77c29a23dcac3d21",
+    "advice.py": "738f2605ce80478aff07632aa04e542854ce461f7026b07ae794decc1be1f9d8",
+    "c2c.py": "2ef3f8972839a4232a2b54e68bb50461bbd1638e45b4b63890d9f7ac74338ae0",
+    "py.typed": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "traces.py": "0b8de32d8a98ccc7c7717772e721ec58e8dacf85220333fe327938c46295eb48"
+  },
+  "package": "salute-diagnostics",
+  "version": "0.2.2"
+}

@@ -14,8 +14,8 @@ import json
 from typing import Any
 
 import pytest
+from salute_c2c_spec._generated.feature_types import FEATURE_TYPES
 
-from custom_components.sber_mqtt_bridge._generated.feature_types import FEATURE_TYPES
 from custom_components.sber_mqtt_bridge.devices.kettle import KettleEntity
 
 ENTITY_DATA: dict[str, Any] = {"entity_id": "water_heater.kettle", "name": "Чайник"}

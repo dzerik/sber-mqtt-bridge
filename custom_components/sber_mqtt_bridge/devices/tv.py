@@ -10,9 +10,25 @@ import logging
 from collections.abc import Callable
 from typing import ClassVar
 
-from .._generated.reference_values import FEATURE_ENUM_VALUES
+from salute_c2c_spec._generated.reference_values import FEATURE_ENUM_VALUES
+from salute_c2c_spec.sber_models import make_bool_value, make_enum_value, make_integer_value, make_state
+from salute_mapper.c2c_controls import (
+    CHANNEL_SERVICES as _CHANNEL_ENUM_SERVICE,
+)
+from salute_mapper.c2c_controls import (
+    DIRECTION_SERVICES as _DIRECTION_SERVICE,
+)
+from salute_mapper.c2c_controls import (
+    MEDIA_KEY_ALIASES as _CUSTOM_KEY_SERVICE_MAP,
+)
+from salute_mapper.c2c_controls import (
+    VOLUME_SERVICES as _VOLUME_ENUM_SERVICE,
+)
+from salute_mapper.c2c_controls import (
+    volume_from_attributes as _volume_converter,
+)
+
 from ..sber_constants import SberFeature, SberValueType
-from ..sber_models import make_bool_value, make_enum_value, make_integer_value, make_state
 from .base_entity import AttrSpec, BaseEntity, CommandResult, ServiceCallResult, _safe_bool_parser, _safe_int_parser
 from .utils.enum_matcher import invert_value_map, map_ha_values
 
@@ -61,62 +77,6 @@ SOURCE_VALUES: frozenset[str] = FEATURE_ENUM_VALUES["source"]
 relative ``+`` / ``-``.  Home Assistant names the same inputs in prose
 (``"HDMI 1"``, ``"Станция"``), so the two are reconciled through
 :mod:`.utils.enum_matcher` rather than published as-is."""
-
-_CUSTOM_KEY_SERVICE_MAP: dict[str, str] = {
-    "play": "media_play",
-    "pause": "media_pause",
-    "next": "media_next_track",
-    "previous": "media_previous_track",
-    "confirm": "media_play_pause",
-    "stop": "media_stop",
-    "rewind": "media_previous_track",
-    "fast_forward": "media_next_track",
-}
-"""Mapping of Sber custom_key values to HA media_player service names.
-
-The documented vocabulary is ``back, confirm, home, next, pause, play,
-previous``; ``back`` and ``home`` have no ``media_player`` equivalent and
-are logged as unsupported.  ``stop`` / ``rewind`` / ``fast_forward`` are
-not in that vocabulary but are kept as tolerated aliases — accepting a
-key the cloud is not documented to send costs nothing, while refusing one
-it does send loses the button.
-"""
-
-_CHANNEL_ENUM_SERVICE: dict[str, str] = {
-    "+": "media_next_track",
-    "-": "media_previous_track",
-}
-"""Sber ``channel`` ENUM direction to HA media_player service."""
-
-_VOLUME_ENUM_SERVICE: dict[str, str] = {
-    "+": "volume_up",
-    "-": "volume_down",
-}
-"""Sber ``volume`` ENUM direction to HA media_player service."""
-
-_DIRECTION_SERVICE: dict[str, str] = {
-    "up": "volume_up",
-    "down": "volume_down",
-    "left": "media_previous_track",
-    "right": "media_next_track",
-    "ok": "media_play_pause",
-}
-"""Sber ``direction`` ENUM to HA media_player service."""
-
-
-def _volume_converter(attrs: dict) -> int:
-    """Convert HA volume_level (0.0-1.0 float) to Sber integer (0-100).
-
-    Args:
-        attrs: HA attributes dict.
-
-    Returns:
-        Integer volume 0-100, or 0 if missing/invalid.
-    """
-    raw = attrs.get("volume_level")
-    if raw is None:
-        return 0
-    return int(float(raw) * 100)
 
 
 class TvEntity(BaseEntity):

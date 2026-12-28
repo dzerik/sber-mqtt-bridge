@@ -34,8 +34,8 @@ from typing import Any
 
 import pytest
 from homeassistant.components.vacuum import VacuumActivity
+from salute_c2c_spec._generated.reference_values import FEATURE_ENUM_VALUES
 
-from custom_components.sber_mqtt_bridge._generated.reference_values import FEATURE_ENUM_VALUES
 from custom_components.sber_mqtt_bridge.devices.base_entity import BaseEntity
 from custom_components.sber_mqtt_bridge.devices.climate import ClimateEntity
 from custom_components.sber_mqtt_bridge.devices.tv import TvEntity

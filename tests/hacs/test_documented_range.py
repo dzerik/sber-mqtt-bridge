@@ -18,8 +18,8 @@ from __future__ import annotations
 import math
 
 import pytest
+from salute_c2c_spec._generated.reference_values import FEATURE_RANGES
 
-from custom_components.sber_mqtt_bridge._generated.reference_values import FEATURE_RANGES
 from custom_components.sber_mqtt_bridge.devices.utils.documented_range import (
     clamp_to_bounds,
     documented_bounds,

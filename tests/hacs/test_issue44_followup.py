@@ -33,10 +33,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from custom_components.sber_mqtt_bridge._generated.obligatory_features import (
+from salute_c2c_spec._generated.obligatory_features import (
     CATEGORY_OBLIGATORY_FEATURES,
 )
+
 from custom_components.sber_mqtt_bridge.devices.base_entity import (
     ALWAYS_PUBLISHED_FEATURES,
     BaseEntity,

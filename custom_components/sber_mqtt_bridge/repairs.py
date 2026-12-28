@@ -27,6 +27,7 @@ from .const import (
     DOMAIN,
     SETTINGS_DEFAULTS,
 )
+from .publication import active_entity_ids
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,7 +72,7 @@ def _check_entity_not_found(hass: HomeAssistant, bridge: SberBridge) -> None:
         bridge: The active SberBridge instance.
     """
     raw_exposed = bridge.config_entry.options.get(CONF_EXPOSED_ENTITIES, [])
-    exposed = raw_exposed if isinstance(raw_exposed, list) else []
+    exposed = active_entity_ids(bridge.config_entry.options) if isinstance(raw_exposed, list) else []
     registry = er.async_get(hass)
     missing: dict[str, str] = {
         f"{ENTITY_NOT_FOUND_PREFIX}{eid}": eid

@@ -296,7 +296,7 @@ CATEGORY_DOMAIN_MAP: dict[str, CategorySpec] = {
     ),
     "intercom": CategorySpec(
         cls=IntercomEntity,
-        domains=("lock", "switch"),
+        domains=("lock", "switch", "button"),
         device_classes=None,
         preferred_rank=30,
     ),

@@ -20,8 +20,8 @@ from .websocket_api._common import get_bridge, get_config_entry
 
 @callback
 def async_register(hass: HomeAssistant, register: system_health.SystemHealthRegistration) -> None:
-    """Register the System Health info callback and the panel as its manage URL."""
-    register.async_register_info(system_health_info, "/sber-mqtt-bridge")
+    """Register the System Health info callback and the native HA settings URL."""
+    register.async_register_info(system_health_info, "/config/integrations/integration/sber_mqtt_bridge")
 
 
 async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:

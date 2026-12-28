@@ -878,15 +878,14 @@ async def _open_advanced_step(hass: HomeAssistant, entry: MockConfigEntry, step:
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_choosing_the_panel_closes_without_changing_options(hass: HomeAssistant, no_real_setup) -> None:
-    """ "Open the panel" finishes the dialog and leaves every option as it was."""
+async def test_native_export_and_preview_do_not_require_a_panel(hass: HomeAssistant, no_real_setup) -> None:
+    """The native form supports both workflows without installing SberStack."""
     entry = _add_entry(hass, dict(FULL_OPTIONS))
-
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"action": "panel"})
-    await hass.async_block_till_done()
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data_schema"].schema["action"].config["options"] == ["advanced", "preview"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert "select_entities_menu" in result["menu_options"]
+    assert "broker_certificate" in result["menu_options"]
     assert dict(entry.options) == FULL_OPTIONS
 
 

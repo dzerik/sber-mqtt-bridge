@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,10 +18,17 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.event import async_call_later
 
-from .const import CONF_ENTITY_LINKS, CONF_ENTITY_TYPE_OVERRIDES, CONF_EXPOSED_ENTITIES, CONF_LABEL_RULES
-from .device_grouper import effective_device_class, select_native_links
+from .const import (
+    CONF_ENTITY_LINKS,
+    CONF_ENTITY_TYPE_OVERRIDES,
+    CONF_EXPOSED_ENTITIES,
+    CONF_LABEL_RULES,
+    CONF_PAUSED_ENTITIES,
+)
 from .entity_defaults import apply_new_sensor_defaults
 from .entity_selection import DOMAIN_PRIORITY, SelectionCatalog, available_for_export, linked_entity_ids
+from .linking import LinkIndex, effective_device_class
+from .publication import save_paused
 from .sber_entity_map import build_probe_entity
 
 if TYPE_CHECKING:
@@ -95,6 +101,7 @@ class LabelPlan:
         if changed:
             options[CONF_EXPOSED_ENTITIES] = self.exposed
             apply_new_sensor_defaults(hass, entry.options, options)
+            save_paused(options, set(options.get(CONF_PAUSED_ENTITIES, ())))
             options[CONF_ENTITY_LINKS] = self.links
         hass.config_entries.async_update_entry(entry, options=options)
         if changed and not starting:
@@ -129,15 +136,18 @@ def _new_channels(
     view = {CONF_EXPOSED_ENTITIES: retained, CONF_ENTITY_LINKS: links}
     catalog = SelectionCatalog.from_options(hass, view)
     reserved = linked_entity_ids(view)
-    siblings: dict[str, list[er.RegistryEntry]] = defaultdict(list)
+    index = LinkIndex()
     candidates = []
     skipped = {eid: "linked" if eid in reserved else "disabled" for eid in pending}
     for item in catalog.entries:
         eid = item.entity_id
-        if eid in retained_set or eid in excluded:
-            continue
-        if item.device_id and not item.hidden_by and item.entity_category != EntityCategory.CONFIG:
-            siblings[item.device_id].append(item)
+        index.add(
+            item,
+            available=eid not in retained_set
+            and eid not in excluded
+            and not item.hidden_by
+            and item.entity_category != EntityCategory.CONFIG,
+        )
         if eid in pending:
             if reason := catalog.skip_reason(item):
                 skipped[eid] = reason
@@ -154,11 +164,7 @@ def _new_channels(
         if not probe:
             skipped[eid] = "unsupported"
             continue
-        roles = select_native_links(
-            primary_entity_id=eid,
-            siblings=[e for e in siblings.get(item.device_id or "", []) if e.entity_id != eid],
-            accepted_roles=probe.LINKABLE_ROLES,
-        )
+        roles = index.select(eid, item.device_id, probe.LINKABLE_ROLES)
         # Resolve against all siblings before filtering occupied sensors. Removing
         # one candidate early could make a neighbouring channel look unambiguous.
         roles = {role: sensor for role, sensor in roles.items() if sensor not in reserved and sensor not in owned}
@@ -196,7 +202,7 @@ def plan_labels(hass: HomeAssistant, options: Mapping[str, Any], requested: dict
     current = list(options.get(CONF_EXPOSED_ENTITIES, ()))
     old: dict[str, str] = saved.get("automatic", {})
     keep = set(choices.get("keep", ())) & old.keys()
-    manual = (set(current) - old.keys()) | keep
+    manual = (set(current) - old.keys()) | keep | (set(current) & set(options.get(CONF_PAUSED_ENTITIES, ())))
     excluded = set(choices.get("excluded", ())) - manual
     automatic: dict[str, str] = {}
     blocked: dict[str, str] = {}
@@ -257,6 +263,7 @@ def plan_labels(hass: HomeAssistant, options: Mapping[str, Any], requested: dict
         rows.append(
             {
                 "entity_id": eid,
+                "platform": item.platform if item else None,
                 "name": (item.name or item.original_name or eid) if item else eid,
                 "labels": matches.get(eid, []),
                 "reason": reason,

@@ -2,8 +2,7 @@
 
 ``SberBridge.async_start()`` is irreversible bookkeeping: it loads
 entities, subscribes to ``state_changed`` and starts the MQTT connection
-loop.  Everything registered *after* it (WebSocket API, static panel path,
-sidebar panel) can still fail, and HA would then mark the entry as failed
+loop.  Everything registered *after* it (listeners and diagnostic platforms) can still fail, and HA would then mark the entry as failed
 while the bridge kept publishing to Sber — and start a *second* bridge on
 the next setup retry.
 """
@@ -53,7 +52,7 @@ def fake_bridge():
 
 @pytest.fixture
 def fake_http(hass: HomeAssistant):
-    """Provide a stub ``hass.http`` so static path registration succeeds."""
+    """Spy on requests to register static content."""
     http = MagicMock()
     http.async_register_static_paths = AsyncMock()
     hass.http = http
@@ -67,12 +66,11 @@ def _entry(hass: HomeAssistant) -> MockConfigEntry:
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_setup_registers_panel_and_keeps_bridge(hass: HomeAssistant, fake_bridge, fake_http) -> None:
-    """Happy path: the bridge is started, kept, and the panel is registered."""
+async def test_setup_keeps_bridge_without_registering_static_files(hass: HomeAssistant, fake_bridge, fake_http) -> None:
+    """The bridge starts and loads the diagnostic entities without an HTTP route."""
     entry = _entry(hass)
 
     with (
-        patch("custom_components.sber_mqtt_bridge.async_register_built_in_panel") as panel,
         patch.object(hass.config_entries, "async_forward_entry_setups", AsyncMock()) as forward,
     ):
         assert await async_setup_entry(hass, entry) is True
@@ -82,21 +80,20 @@ async def test_setup_registers_panel_and_keeps_bridge(hass: HomeAssistant, fake_
 
     fake_bridge.async_start.assert_awaited_once()
     fake_bridge.async_stop.assert_not_awaited()
-    fake_http.async_register_static_paths.assert_awaited_once()
-    assert panel.call_args.kwargs["frontend_url_path"] == "sber-mqtt-bridge"
-    assert panel.call_args.kwargs["require_admin"] is True
+    fake_http.async_register_static_paths.assert_not_awaited()
     assert entry.runtime_data.bridge is fake_bridge
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_panel_failure_stops_the_bridge(hass: HomeAssistant, fake_bridge, fake_http) -> None:
-    """A failing sidebar registration must stop the already-started bridge."""
+async def test_platform_failure_stops_the_bridge(hass: HomeAssistant, fake_bridge) -> None:
+    """A failing platform setup must stop the already-started bridge."""
     entry = _entry(hass)
 
     with (
-        patch(
-            "custom_components.sber_mqtt_bridge.async_register_built_in_panel",
-            side_effect=ValueError("Overwriting panel sber-mqtt-bridge"),
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            side_effect=ValueError("Platform failed"),
         ),
         pytest.raises(ConfigEntryNotReady),
     ):
@@ -107,10 +104,10 @@ async def test_panel_failure_stops_the_bridge(hass: HomeAssistant, fake_bridge, 
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_static_path_failure_stops_the_bridge(hass: HomeAssistant, fake_bridge, fake_http) -> None:
-    """The rollback also covers the earlier static-path registration."""
+async def test_listener_failure_stops_the_bridge(hass: HomeAssistant, fake_bridge, monkeypatch) -> None:
+    """The rollback also covers an error registering the conflict listener."""
     entry = _entry(hass)
-    fake_http.async_register_static_paths.side_effect = RuntimeError("http not ready")
+    monkeypatch.setattr("custom_components.sber_mqtt_bridge.async_track_conflicts", MagicMock(side_effect=RuntimeError))
 
     with pytest.raises(ConfigEntryNotReady):
         await async_setup_entry(hass, entry)
@@ -119,7 +116,7 @@ async def test_static_path_failure_stops_the_bridge(hass: HomeAssistant, fake_br
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_bridge_start_failure_is_not_masked(hass: HomeAssistant, fake_bridge, fake_http) -> None:
+async def test_bridge_start_failure_is_not_masked(hass: HomeAssistant, fake_bridge) -> None:
     """Failures of ``async_start`` itself propagate unchanged, and the bridge is stopped once.
 
     The setup's connection check has already opened the MQTT session the
@@ -129,10 +126,7 @@ async def test_bridge_start_failure_is_not_masked(hass: HomeAssistant, fake_brid
     entry = _entry(hass)
     fake_bridge.async_start.side_effect = OSError("broker unreachable")
 
-    with (
-        patch("custom_components.sber_mqtt_bridge.async_register_built_in_panel"),
-        pytest.raises(OSError, match="broker unreachable"),
-    ):
+    with pytest.raises(OSError, match="broker unreachable"):
         await async_setup_entry(hass, entry)
 
     fake_bridge.async_stop.assert_awaited_once()
@@ -141,7 +135,7 @@ async def test_bridge_start_failure_is_not_masked(hass: HomeAssistant, fake_brid
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_failing_stop_does_not_mask_start_failure(
-    hass: HomeAssistant, fake_bridge, fake_http, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant, fake_bridge, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A rollback stop that raises is logged; HA still gets the start error."""
     entry = _entry(hass)
@@ -161,21 +155,20 @@ async def test_failing_stop_does_not_mask_start_failure(
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_extra_entry_fails_setup_with_explanation(
-    hass: HomeAssistant, fake_bridge, fake_http, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant, fake_bridge, caplog: pytest.LogCaptureFixture
 ) -> None:
     """An installation that still has two entries runs one bridge, not a retry loop.
 
     ``single_config_entry`` only stops HA from creating new entries; existing
     extra entries are still set up.  The extra one must fail permanently
     (``ConfigEntryError`` — no retries) with a clear message, and must not
-    start a bridge or touch the panel of the running entry.
+    start a second bridge or disturb the running entry.
     """
     first = _entry(hass)
     second = MockConfigEntry(domain=DOMAIN, data={**MOCK_DATA, CONF_SBER_LOGIN: "other"}, unique_id="other")
     second.add_to_hass(hass)
 
     with (
-        patch("custom_components.sber_mqtt_bridge.async_register_built_in_panel") as panel,
         patch.object(hass.config_entries, "async_forward_entry_setups", AsyncMock()),
     ):
         assert await async_setup_entry(hass, first) is True
@@ -186,13 +179,10 @@ async def test_extra_entry_fails_setup_with_explanation(
     assert err.value.translation_placeholders == {"active": first.title}
     assert "supports a single config entry" in caplog.text
     fake_bridge.async_start.assert_awaited_once()
-    panel.assert_called_once()
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_single_entry_claim_is_released_on_unload_and_failures(
-    hass: HomeAssistant, fake_bridge, fake_http
-) -> None:
+async def test_single_entry_claim_is_released_on_unload_and_failures(hass: HomeAssistant, fake_bridge) -> None:
     """Unloading (e.g. the reload after reauth) or a failed setup frees the slot."""
     entry = _entry(hass)
 
@@ -203,9 +193,10 @@ async def test_single_entry_claim_is_released_on_unload_and_failures(
     fake_bridge.async_start.side_effect = None
 
     with (
-        patch(
-            "custom_components.sber_mqtt_bridge.async_register_built_in_panel",
-            side_effect=ValueError("Overwriting panel sber-mqtt-bridge"),
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            side_effect=ValueError("Platform failed"),
         ),
         pytest.raises(ConfigEntryNotReady),
     ):
@@ -213,8 +204,6 @@ async def test_single_entry_claim_is_released_on_unload_and_failures(
     assert ACTIVE_ENTRY_KEY not in hass.data[DOMAIN]
 
     with (
-        patch("custom_components.sber_mqtt_bridge.async_register_built_in_panel"),
-        patch("custom_components.sber_mqtt_bridge.async_remove_panel"),
         patch.object(hass.config_entries, "async_forward_entry_setups", AsyncMock()),
         patch.object(hass.config_entries, "async_unload_platforms", AsyncMock(return_value=True)),
     ):
@@ -227,7 +216,6 @@ async def test_single_entry_claim_is_released_on_unload_and_failures(
     other = MockConfigEntry(domain=DOMAIN, data={**MOCK_DATA, CONF_SBER_LOGIN: "other"}, unique_id="other")
     other.add_to_hass(hass)
     with (
-        patch("custom_components.sber_mqtt_bridge.async_register_built_in_panel"),
         patch.object(hass.config_entries, "async_forward_entry_setups", AsyncMock()),
     ):
         assert await async_setup_entry(hass, other) is True

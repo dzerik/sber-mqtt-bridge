@@ -26,10 +26,11 @@ from ..const import (
     CONF_ENTITY_TYPE_OVERRIDES,
     CONF_EXPOSED_ENTITIES,
 )
-from ..device_grouper import HaDeviceGrouper, effective_device_class
+from ..device_grouper import HaDeviceGrouper
 from ..devices.base_entity import resolve_link_role
 from ..entity_defaults import apply_new_sensor_defaults
 from ..entity_selection import available_for_export, linked_entity_ids
+from ..linking import effective_device_class
 from ..sber_entity_map import (
     CATEGORY_DOMAIN_MAP,
     CATEGORY_GROUPS,
@@ -392,9 +393,7 @@ async def ws_add_ha_device(
     )
     apply_new_sensor_defaults(hass, entry.options, new_options)
     hass.config_entries.async_update_entry(entry, options=new_options)
-    # Applied to the running bridge rather than by reloading the entry: a
-    # reload would drop the MQTT session and remove the sidebar panel
-    # mid-wizard, kicking the user out of the UI.
+    # Keep MQTT connected throughout an interactive multi-device export.
     apply_entity_changes(get_bridge(hass), f"device {primary_id} added in the panel")
 
     connection.send_result(
@@ -441,7 +440,7 @@ async def ws_suggest_links(
     * ``preselected`` — this candidate is the one suggestion for a role
       that is not linked yet (at most one candidate per role, and none
       at all when the choice would be a guess, see
-      :func:`~..device_grouper.pick_role_match`);
+      :meth:`~..linking.LinkIndex.choice`);
     * ``accepted_roles`` — every role the primary's category takes,
       including roles no candidate was found for.
 
@@ -486,7 +485,12 @@ async def ws_suggest_links(
         connection.send_result(msg["id"], {"candidates": [], "allowed_roles": [], "category": primary_category})
         return
 
-    grouper = HaDeviceGrouper(hass)
+    reserved = (
+        {linked for bindings in bridge.entity_links.values() for linked in bindings.values()}
+        if bridge is not None
+        else set()
+    )
+    grouper = HaDeviceGrouper(hass, exposed_ids=reserved)
     # Pin the primary: on a multi-gang device (a power strip with a power
     # sensor per outlet) the grouper would otherwise describe whichever
     # channel comes first and offer the neighbouring socket's sensors.

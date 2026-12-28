@@ -1,5 +1,10 @@
 # Sber Smart Home ⟷ Home Assistant MQTT Bridge
 
+> [!WARNING]
+> **Beta after a major refactor.** We moved the integrations to shared libraries. Expect the occasional spectacular bug 🙂
+>
+> Back up Home Assistant before updating. If something goes wrong, [open an issue](https://github.com/dzerik/sber-mqtt-bridge/issues/new). Include your HA and integration versions, steps to reproduce, and a log excerpt with personal data and tokens removed.
+
 [![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz)
 [![GitHub Release](https://img.shields.io/github/v/release/dzerik/sber-mqtt-bridge)](https://github.com/dzerik/sber-mqtt-bridge/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.txt)
@@ -10,6 +15,12 @@
 [![Downloads](https://img.shields.io/github/downloads/dzerik/sber-mqtt-bridge/total?color=41BDF5&label=downloads)](https://github.com/dzerik/sber-mqtt-bridge/releases)
 
 **[Документация на русском / Russian documentation](README.md)** | **[Documentation (GitHub Pages)](https://dzerik.github.io/sber-mqtt-bridge/)**
+
+> [!IMPORTANT]
+> **Upgrading to 2.0.** Install **[SberStack UI](https://github.com/dzerik/ha-sberstack-ui)** for the export wizard, rule editor
+> and diagnostics. Update bookmarks to `/sberstack/bridge` and `/sberstack/diagnostics/bridge`.
+> The old standalone panel has been removed. Keep your existing bridge entry.
+> Authentication, entity selection, automations and saved export rules work independently of the UI.
 
 > [!IMPORTANT]
 > **🧪 PUBLIC TESTING — Testers wanted!**
@@ -86,7 +97,7 @@ The bridge polls nothing — every update is pushed:
 - Persist redefinitions -- Sber app renames/rooms survive HA restart
 - Auto re-publish config when Sber asks about unknown entities
 - Pydantic protocol validation -- strict typing for Sber JSON messages
-- **Automatic Sber spec drift detection** -- weekly CI scraper pulls canonical schemas from `developers.sber.ru`, diffs against our models, opens a PR on divergence (see `tools/fetch_sber_schemas.py`, `tools/codegen.py`)
+- Home Assistant needs access to PyPI when installing or updating the integration through HACS. It installs the Sber reference tables (`salute-c2c-spec`), device mappings (`salute-mapper`) and MQTT client (`salute-mqtt-client`). The bridge keeps your existing settings and links.
 - **Runtime feature-type validation** -- a `FEATURE_TYPES` dict generated from Sber docs catches mismatches (e.g. PIR sent as BOOL instead of ENUM) before any MQTT publish
 - **Obligatory-feature validation (✔︎ markers)** -- `CATEGORY_OBLIGATORY_FEATURES` is auto-built from Sber's "Available device functions" table and guarantees each device emits the full mandatory feature set (e.g. a `valve` missing `open_percentage` is caught before publish)
 - Connection health monitoring and diagnostics
@@ -240,17 +251,13 @@ Or manually:
 
 ### Integration Options ("Configure" button)
 
-Day-to-day device management happens in the **Sber Bridge** sidebar panel. The integration
-options dialog is the fallback that works without the panel: **Settings** > **Devices & Services** >
-**Sber Smart Home MQTT Bridge** > **Configure**.
-
-The first screen asks "What would you like to do?":
+Open **Settings → Devices & Services → Sber Smart Home MQTT Bridge → Configure**.
+The native dialog works without SberStack UI.
 
 | Action | What happens |
 |--------|--------------|
-| **Entity type preview (N)** | Lists the exposed entities grouped by Sber category; ✏️ marks a manual type override. Changes nothing |
-| **Open Sber Bridge panel (recommended)** | Closes the dialog without changes — continue in the panel |
-| **Advanced entity management (fallback)** | Opens the "Advanced Options" menu with the three sections below |
+| **Export and connection** | Select entities, override device types, tune synchronization and manage TLS and the broker certificate |
+| **Preview device types** | Review exported entities by category. ✏️ marks a manual override |
 
 #### Entity selection
 
@@ -295,7 +302,7 @@ reloading the integration.
 
 ### Bridge Settings (panel "Settings" tab)
 
-**Sber Bridge** panel > **Settings** tab. Values are stored with **Save** and applied to the running
+**SberStack → MQTT Bridge** > **Settings** tab. Values are stored with **Save** and applied to the running
 bridge without reloading the integration; **Reset to Defaults** fills in the defaults (they must be
 saved as well). An out-of-range value rejects the whole request — nothing from it is saved.
 
@@ -417,9 +424,10 @@ When adding a new device through the panel wizard:
 
 Linked entity data (battery level, signal strength, etc.) is included in every Sber state publish for the primary device. State changes of a linked entity trigger an immediate republish of the primary device's state.
 
-### Sidebar Panel
+### SberStack UI
 
-The integration adds a dedicated panel to the Home Assistant sidebar (SPA application):
+After installing SberStack UI, administrators can manage exports in **SberStack → MQTT Bridge**.
+Use **SberStack → Diagnostics → MQTT Bridge** for troubleshooting.
 
 | Tab | Description |
 |-----|-------------|
@@ -481,14 +489,14 @@ After entities are exposed:
 | SSL errors | Try disabling "Verify SSL" in integration settings (for custom CA). |
 | Entities not in Sber | Check Options > select entities. Check HA logs for mapping warnings. |
 | Devices appear/disappear | Check HA logs for reconnection messages. Ensure stable internet. |
-| Devices move to the hub's room after an HA restart | Some devices had not loaded when the list was published, so Sber registered them anew. Raise "Settle delay" and "Max wait for devices" (**Configure** > **Advanced entity management** > **Device sync timing**, or the panel's **Settings** tab); the devices that did not load are named in a log warning. |
+| Devices move to the hub's room after an HA restart | Some devices had not loaded when the list was published, so Sber registered them anew. Raise "Settle delay" and "Max wait for devices" (**Configure** > **Export and connection** > **Device sync timing**, or the panel's **Settings** tab); the devices that did not load are named in a log warning. |
 | Duplicate devices | Remove duplicates in Options > manual mode. Or use "Remove ALL" then "Add ALL" for clean reset. |
 | Sensors show wrong values | Enable debug logging and check entity mapping in logs. |
 | Missing entities or connection issues | Check **Settings > Repairs** -- the integration creates repair issues automatically for common problems. |
 
-### Debugging via DevTools (Sidebar Panel)
+### Debugging with SberStack UI
 
-The **DevTools** tab in the Sidebar Panel provides debugging tools without restarting HA:
+Open **SberStack → Diagnostics → MQTT Bridge** to inspect MQTT messages without restarting HA.
 - **Raw Config** — full device configuration in the JSON format sent to Sber
 - **Raw States** — current states of all devices in Sber format
 - **MQTT Log** — real-time log of MQTT messages (incoming and outgoing)
@@ -534,8 +542,8 @@ so the devices stay in the Sber Smart Home app: they no longer update or respond
 them removed automatically, clear the list **before** deleting the entry, while the bridge is
 connected:
 
-1. Delete the devices in the **Sber Bridge** panel table, or open **Configure** >
-   **Advanced entity management (fallback)** > **Entity selection** > **Remove all entities from Sber**.
+1. Delete the devices in the **SberStack → MQTT Bridge** table, or open **Configure** >
+   **Export and connection** > **Entity selection** > **Remove all entities from Sber**.
 2. The bridge publishes a config without devices, and the cloud removes them from the app.
 3. Check that the devices are gone from the app, then continue with the next step.
 
@@ -549,7 +557,7 @@ you no longer need the MQTT project, disconnect the integration in the app where
 1. **Settings** > **Devices & Services** > **Sber Smart Home MQTT Bridge**.
 2. Entry menu (three dots) > **Delete**.
 
-Deleting the entry also removes the **Sber Bridge** sidebar panel, the "Sber MQTT Bridge" service
+Deleting the entry also removes the "Sber MQTT Bridge" service
 device with its diagnostic entities, the integration's **Repairs** issues and every setting stored in
 the entry: the exposed entity list, type overrides, entity links, per-device settings, names and rooms
 from the Sber app, and the bridge settings. The Home Assistant entities you exposed are not affected.

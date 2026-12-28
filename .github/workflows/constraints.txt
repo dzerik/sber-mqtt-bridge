@@ -10,15 +10,12 @@
 # ruff: без пина CI тянет последнюю версию, и новое правило в свежем релизе
 # красит Lint на всех открытых PR (так 0.16.1 уронила main новым LOG004).
 # Обновляем осознанно, вместе с фиксами найденных нарушений.
-ruff==0.16.1
-
-# Wizard tests install the matching Chromium build in an isolated CI job.
-playwright==1.58.0
+ruff==0.17.8
 
 # mypy: та же причина, что и у ruff — новая версия приносит новые проверки и
 # красит CI без изменений в коде.  Версия совпадает с проверенной локально;
 # обновлять вместе с правками найденных ошибок.
-mypy==1.19.1
+mypy==2.5.0
 
 # The HA test plugin still patches habluetooth.util.recover_adapter.
 habluetooth<10

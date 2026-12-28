@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from ._generated import (
+from salute_c2c_spec._generated import (
     COLOUR_COMPONENT_RANGES,
     FEATURE_ENUM_VALUES,
     FEATURE_RANGES,
@@ -48,7 +48,7 @@ def build_command_schema(entity: BaseEntity) -> list[dict[str, Any]]:
     """
     allowed = entity.create_allowed_values_list()
     schema: list[dict[str, Any]] = []
-    for key in sorted(set(entity.get_final_features_list())):
+    for key in sorted(entity.command_features()):
         if FEATURE_USAGE_MODES.get(key) not in WRITABLE_USAGE_MODES:
             continue
         # Both tables are generated from the same documented function list,

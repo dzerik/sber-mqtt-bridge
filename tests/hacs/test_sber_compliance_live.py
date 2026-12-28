@@ -1,45 +1,25 @@
-"""Live Sber protocol compliance tests.
-
-Compares the canonical Sber schemas (fetched from developers.sber.ru via
-``tools/fetch_sber_schemas.py``) against:
-
-1. Our ``CATEGORY_REQUIRED_FEATURES`` — must include all features Sber
-   lists in its reference model.
-2. Our device classes — the features list produced by a minimally-filled
-   entity must be a subset of what Sber allows.
-
-When Sber updates its documentation, the weekly ``sber-compliance``
-CI workflow re-runs the scraper and this test fails with a clear diff,
-prompting a PR.  The snapshot file is the source of truth —
-regenerate it after verifying the Sber change is intentional.
-"""
+"""Verify the integration against the reference snapshot shipped by the C2C wheel."""
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from importlib.resources import files
 
 import pytest
+from salute_c2c_spec.sber_models import CATEGORY_REQUIRED_FEATURES
 
-from custom_components.sber_mqtt_bridge.sber_models import CATEGORY_REQUIRED_FEATURES
-
-SNAPSHOT_FILE = Path(__file__).parent / "__snapshots__" / "sber_schemas.json"
-FULL_SPEC_FILE = Path(__file__).parent / "__snapshots__" / "sber_full_spec.json"
+FULL_SPEC_FILE = files("salute_c2c_spec").joinpath("sber_full_spec.json")
 
 
 @pytest.fixture(scope="module")
-def sber_schemas() -> dict[str, dict]:
-    """Load the fetched Sber schemas snapshot."""
-    if not SNAPSHOT_FILE.exists():
-        pytest.skip(f"Snapshot file missing — run tools/fetch_sber_schemas.py: {SNAPSHOT_FILE}")
-    return json.loads(SNAPSHOT_FILE.read_text(encoding="utf-8"))
+def sber_schemas(sber_full_spec: dict) -> dict[str, dict]:
+    """The full wheel snapshot includes the original per-category schemas."""
+    return sber_full_spec["categories"]
 
 
 @pytest.fixture(scope="module")
 def sber_full_spec() -> dict:
-    """Load the unified Sber specification artifact (categories + functions)."""
-    if not FULL_SPEC_FILE.exists():
-        pytest.skip(f"Full spec missing — run tools/fetch_sber_schemas.py: {FULL_SPEC_FILE}")
+    """Fail if the installed wheel subset lacks its reference."""
     return json.loads(FULL_SPEC_FILE.read_text(encoding="utf-8"))
 
 

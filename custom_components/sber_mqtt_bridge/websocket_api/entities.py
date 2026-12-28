@@ -22,6 +22,7 @@ from ..const import (
     CONF_ENTITY_TYPE_OVERRIDES,
     CONF_EXPOSED_ENTITIES,
     CONF_LABEL_RULES,
+    CONF_PAUSED_ENTITIES,
 )
 from ..devices.gate import (
     GATE_OPTION_AUTO_CLOSE_TIME,
@@ -33,6 +34,7 @@ from ..devices.gate import (
 from ..entity_defaults import apply_new_sensor_defaults
 from ..entity_selection import linked_entity_ids
 from ..label_rules import manual_selection
+from ..publication import active_entity_ids, save_paused
 from ._common import (  # noqa: F401 — get_bridge / get_config_entry re-exported for test patching
     ENTITY_OPTIONS_SCHEMA,
     OVERRIDABLE_CATEGORIES,
@@ -46,6 +48,7 @@ from ._common import (  # noqa: F401 — get_bridge / get_config_entry re-export
     requires_bridge,
     requires_entry,
 )
+from .export_issues import ISSUE_SCHEMA, export_issues
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -137,7 +140,55 @@ def add_entities(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "sber_mqtt_bridge/set_publication",
+        vol.Required("entity_id"): WS_ENTITY_ID,
+        vol.Required("enabled"): bool,
+        vol.Required("active_count"): vol.All(int, vol.Range(min=0)),
+        vol.Optional("expected_issue"): ISSUE_SCHEMA,
+    }
+)
+@websocket_api.async_response
+@requires_entry
+async def ws_set_publication(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any], entry: Any
+) -> None:
+    """Pause or resume one saved device after checking the administrator's snapshot."""
+    eid = msg["entity_id"]
+    enabled = msg["enabled"]
+    active = active_entity_ids(entry.options)
+    paused = set(entry.options.get(CONF_PAUSED_ENTITIES, ()))
+    expected = msg.get("expected_issue")
+    rows = [row for row in export_issues(hass, entry.options, paused=enabled) if row["entity_id"] == eid]
+    if (
+        msg["active_count"] != len(active)
+        or (enabled and (not rows or rows[0]["absent"]))
+        or (not enabled and eid not in active)
+        or (expected is not None and expected not in rows)
+        or (expected is None and (enabled or any(row["kind"] == "missing_entity" for row in rows)))
+    ):
+        connection.send_error(msg["id"], "stale_export", "The publication selection has changed")
+        return
+
+    if enabled:
+        paused.remove(eid)
+    else:
+        paused.add(eid)
+        _forget_cloud_devices(hass, [eid])
+    options = dict(entry.options)
+    save_paused(options, paused)
+    hass.config_entries.async_update_entry(entry, options=options)
+    bridge = get_bridge(hass)
+    if not enabled and len(active) == 1 and bridge is not None:
+        bridge.confirm_empty_export()
+    apply_entity_changes(bridge, "device publication changed in the panel")
+    connection.send_result(msg["id"], {"entity_id": eid, "enabled": enabled})
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "sber_mqtt_bridge/remove_entities",
+        vol.Optional("expected_active_count"): int,
+        vol.Optional("expected_issue"): ISSUE_SCHEMA,
         vol.Required("entity_ids"): vol.All(WS_ENTITY_IDS, vol.Length(min=1)),
     }
 )
@@ -152,6 +203,18 @@ async def ws_remove_entities(
     """Remove entities from the exposed list and apply that to the running bridge."""
     to_remove = set(msg["entity_ids"])
     current: list[str] = list(entry.options.get(CONF_EXPOSED_ENTITIES, []))
+    expected = msg.get("expected_issue")
+    active = active_entity_ids(entry.options)
+    if msg.get("expected_active_count", len(active)) != len(active) or (
+        expected is not None
+        and (
+            expected["kind"] not in ("missing_entity", "paused")
+            or to_remove != {expected["entity_id"]}
+            or expected not in export_issues(hass, entry.options, paused=expected["kind"] == "paused")
+        )
+    ):
+        connection.send_error(msg["id"], "stale_export", "The export selection has changed")
+        return
     new_list = [eid for eid in current if eid not in to_remove]
     removed = len(current) - len(new_list)
 
@@ -172,12 +235,20 @@ async def ws_remove_entities(
         # options mapping, so neither write loses the other's keys.
         new_options = dict(entry.options)
         new_options[CONF_EXPOSED_ENTITIES] = new_list
+        save_paused(new_options, set(new_options.get(CONF_PAUSED_ENTITIES, ())))
+        if "redefinitions" in new_options:
+            new_options["redefinitions"] = {
+                eid: fields for eid, fields in new_options["redefinitions"].items() if eid not in to_remove
+            }
         manual_selection(new_options, to_remove.intersection(current))
         new_options[CONF_ENTITY_TYPE_OVERRIDES] = overrides
         new_options[CONF_ENTITY_LINKS] = entity_links
         new_options[CONF_ENTITY_OPTIONS] = entity_options
         hass.config_entries.async_update_entry(entry, options=new_options)
-        apply_entity_changes(get_bridge(hass), "entities removed in the panel")
+        bridge = get_bridge(hass)
+        if active and not active_entity_ids(new_options) and bridge is not None:
+            bridge.confirm_empty_export()
+        apply_entity_changes(bridge, "entities removed in the panel")
 
     connection.send_result(msg["id"], {"removed": removed, "total": len(new_list)})
 
@@ -391,11 +462,16 @@ async def ws_clear_all(
     new_options = dict(entry.options)
     previous_count = len(new_options.get(CONF_EXPOSED_ENTITIES, []))
     new_options[CONF_EXPOSED_ENTITIES] = []
+    new_options.pop(CONF_PAUSED_ENTITIES, None)
+    new_options.pop("redefinitions", None)
     new_options.pop(CONF_LABEL_RULES, None)
     new_options[CONF_ENTITY_TYPE_OVERRIDES] = {}
     new_options[CONF_ENTITY_LINKS] = {}
     new_options[CONF_ENTITY_OPTIONS] = {}
     hass.config_entries.async_update_entry(entry, options=new_options)
-    apply_entity_changes(get_bridge(hass), "all entities removed in the panel")
+    bridge = get_bridge(hass)
+    if bridge is not None:
+        bridge.confirm_empty_export()
+    apply_entity_changes(bridge, "all entities removed in the panel")
 
     connection.send_result(msg["id"], {"removed": previous_count})

@@ -28,23 +28,25 @@ import json
 from typing import Any
 
 import pytest
-
-from custom_components.sber_mqtt_bridge._generated.category_features import CATEGORY_REFERENCE_FEATURES
-from custom_components.sber_mqtt_bridge._generated.feature_types import FEATURE_TYPES
-from custom_components.sber_mqtt_bridge._generated.narrowing import FEATURE_NARROWING
-from custom_components.sber_mqtt_bridge._generated.obligatory_features import CATEGORY_OBLIGATORY_FEATURES
-from custom_components.sber_mqtt_bridge._generated.reference_values import FEATURE_ENUM_VALUES
-from custom_components.sber_mqtt_bridge._generated.usage_modes import (
+from salute_c2c_spec._generated.category_features import CATEGORY_REFERENCE_FEATURES
+from salute_c2c_spec._generated.feature_types import FEATURE_TYPES
+from salute_c2c_spec._generated.narrowing import FEATURE_NARROWING
+from salute_c2c_spec._generated.obligatory_features import (
+    CATEGORY_OBLIGATORY_FEATURES,
+)
+from salute_c2c_spec._generated.reference_values import FEATURE_ENUM_VALUES
+from salute_c2c_spec._generated.usage_modes import (
     COMMAND_ONLY_FEATURES,
     EVENT_ONLY_FEATURES,
 )
-from custom_components.sber_mqtt_bridge._generated.value_envelope import (
+from salute_c2c_spec._generated.value_envelope import (
     ALLOWED_VALUES_TYPES,
     COLOUR_COMPONENT_RANGES,
     VALUE_FIELD_BY_TYPE,
     VALUE_FIELD_JSON_TYPES,
     VALUE_TYPES,
 )
+
 from custom_components.sber_mqtt_bridge.devices.base_entity import BaseEntity
 from custom_components.sber_mqtt_bridge.sber_entity_map import CATEGORY_DOMAIN_MAP
 from custom_components.sber_mqtt_bridge.schema_validator import _documented_bounds

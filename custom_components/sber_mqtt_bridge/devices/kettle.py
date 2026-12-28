@@ -30,8 +30,9 @@ import logging
 from collections.abc import Callable
 from typing import ClassVar
 
+from salute_c2c_spec.sber_models import make_state_for, normalize_sber_value
+
 from ..sber_constants import SberFeature, SberValueType
-from ..sber_models import make_state_for, normalize_sber_value
 from .base_entity import (
     AttrSpec,
     BaseEntity,

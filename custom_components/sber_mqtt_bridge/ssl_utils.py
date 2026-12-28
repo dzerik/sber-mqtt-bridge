@@ -17,6 +17,7 @@ from typing import Any
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
+from salute_mqtt_client.tls import create_ssl_context as create_ssl_context
 
 from .const import CONF_SBER_TRUSTED_CERTIFICATE, CONF_SBER_VERIFY_SSL
 
@@ -131,37 +132,6 @@ def inspect_server_certificate(host: str, port: int, timeout: float = 10.0) -> S
         valid_now=certificate.not_valid_before_utc <= now <= certificate.not_valid_after_utc,
         hostname_matches=_hostname_matches(certificate, host),
     )
-
-
-def create_ssl_context(verify: bool = True, trusted_certificate: str | None = None) -> ssl.SSLContext:
-    """Create an SSL context for the Sber MQTT broker connection.
-
-    Note:
-        This performs blocking I/O (loads system CA certificates) and must
-        be called via ``hass.async_add_executor_job`` from the event loop.
-
-    Args:
-        verify: If True, verify server certificate (recommended).
-                If False, skip verification (for brokers with custom/self-signed CA).
-
-    Returns:
-        Configured SSL context.
-    """
-    ssl_context = ssl.create_default_context()
-    if trusted_certificate and verify:
-        # The user explicitly pinned this certificate.  Keep hostname
-        # verification enabled; the PEM is a trust anchor only for this
-        # broker and is never accepted implicitly.
-        ssl_context.load_verify_locations(cadata=trusted_certificate)
-    if not verify:
-        _LOGGER.warning(
-            "SSL verification DISABLED for Sber broker — "
-            "connection is vulnerable to MITM attacks. "
-            "Only use this with a trusted private / self-signed broker."
-        )
-        ssl_context.check_hostname = False
-        ssl_context.verify_mode = ssl.CERT_NONE
-    return ssl_context
 
 
 def entry_verify_ssl(data: Mapping[str, Any], options: Mapping[str, Any]) -> bool:

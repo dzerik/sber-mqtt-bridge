@@ -5,6 +5,7 @@ import json
 from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
+from _task_stub import unscheduled_task
 from homeassistant.core import Context
 
 from custom_components.sber_mqtt_bridge.const import (
@@ -172,6 +173,7 @@ class TestSberBridgeCommandHandling:
     @pytest.fixture
     def bridge(self):
         hass = MagicMock()
+        hass.async_create_task = MagicMock(side_effect=unscheduled_task)
         hass.services = MagicMock()
         hass.services.async_call = AsyncMock()
         return SberBridge(hass, _make_entry())

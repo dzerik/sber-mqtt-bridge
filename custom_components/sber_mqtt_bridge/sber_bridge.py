@@ -10,6 +10,7 @@ Manages:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import time
@@ -25,8 +26,10 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
+from salute_c2c_spec._generated import FEATURE_RANGES
+from salute_c2c_spec.sber_models import validate_config_payload
+from salute_mqtt_client import ConfigBlocked, Snapshot
 
-from ._generated import FEATURE_RANGES
 from .cloud_device_registry import OPTIONS_KEY as CLOUD_KNOWN_OPTIONS_KEY
 from .cloud_device_registry import CloudDeviceRegistry
 from .command_confirm import CommandConfirmTracker
@@ -66,6 +69,7 @@ from .mqtt_client_service import (
     SberMqttCredentials,
 )
 from .mqtt_errors import connection_failure_kind, is_auth_failure
+from .publication import active_entity_ids
 from .redefinitions_store import RedefinitionsStore
 from .repairs import check_and_create_issues
 from .sber_constants import MqttTopicSuffix
@@ -256,6 +260,7 @@ class SberBridge:
         """Cached 8-char prefix of HA instance UUID; populated in ``async_start``."""
         self._entities: dict[str, BaseEntity] = {}
         self._enabled_entity_ids: list[str] = []
+        self._clear_export = False
         # Persisted redefinitions delegated to RedefinitionsStore (v1.38.4).
         self._redef_store = RedefinitionsStore(hass, entry)
         self._entity_links: dict[str, dict[str, str]] = {}
@@ -305,6 +310,7 @@ class SberBridge:
 
         # MQTT transport service: owns reconnect loop + publish + subscribe
         self._mqtt_service = MqttClientService(
+            subscriptions=(f"{self._down_topic}/#", SBER_GLOBAL_CONFIG_TOPIC),
             hass=hass,
             credentials=SberMqttCredentials(
                 login=self._login,
@@ -458,6 +464,10 @@ class SberBridge:
         """
         return self._build_config_publish_context()
 
+    def confirm_empty_export(self) -> None:
+        """Permit one hub-only publish after an explicit user removal."""
+        self._clear_export = True
+
     def _build_config_publish_context(self) -> ConfigPublishContext:
         """Resolve the descriptor context for the next config publish."""
         ha_location = self._hass.config.location_name
@@ -467,6 +477,8 @@ class SberBridge:
             default_room=location,
             auto_parent_id=self._entry.options.get(CONF_HUB_AUTO_PARENT, False),
             ha_serial_prefix=self.ha_serial_prefix,
+            expected_ids=tuple(active_entity_ids(self._entry.options, self._enabled_entity_ids)),
+            clear=self._clear_export and not self._enabled_entity_ids,
         )
 
     def _on_config_published(self, published_ids: list[str]) -> None:
@@ -478,6 +490,7 @@ class SberBridge:
         Args:
             published_ids: Entity ids that went out in the payload.
         """
+        self._clear_export = False
         self._cloud_devices.note_published(published_ids)
         self._notify_status_listeners()
         self._ack_audit.schedule_audit()
@@ -1287,6 +1300,22 @@ class SberBridge:
             aiomqtt.MqttError: Propagated on transport errors (counted in
                 ``publish_errors``).
         """
+        if target == "config":
+            # A DevTools preview can go stale between opening the editor and sending.
+            data = json.loads(payload)
+            if not isinstance(data, dict) or not validate_config_payload(data):
+                raise ConfigBlocked("invalid config")
+            rows = data["devices"]
+            expected = self._build_config_publish_context().expected_ids or ()
+            hubs = [row for row in rows if row["id"] == "root"]
+            if len(hubs) != 1:
+                raise ConfigBlocked("expected one hub")
+            Snapshot(
+                [row for row in rows if row["id"] != "root"],
+                expected,
+                hub=hubs[0],
+                ready=set(expected) <= self._ready_entity_ids(),
+            ).encode()
         topic = f"{self._root_topic}/up/{target}"
         try:
             await self._mqtt_service.publish(topic, payload)
@@ -1730,6 +1759,8 @@ class SberBridge:
         # Atomic swap — readers see either old or new, never partial state
         self._entities = result.entities
         self._enabled_entity_ids = result.enabled_entity_ids
+        if active_entity_ids(self._entry.options):
+            self._clear_export = False
         self._entity_links = result.entity_links
         self._linked_reverse = result.linked_reverse
         self._redef_store.replace(result.redefinitions)
@@ -1865,7 +1896,6 @@ class SberBridge:
         # rather than "ready": the config has not reached Sber yet.
         self._session_ready = False
         self._mark_connected()
-        await self._subscribe_down_topics(client)
         await self._wait_for_ha_ready()
         await self._perform_initial_publish()
         self._ack_audit.activate_post_connect()
@@ -1963,7 +1993,7 @@ class SberBridge:
         await self._config_gate.wait_until_ready()
         service = self._mqtt_service
         self._pre_publish_backlog = service.queued_inbound_count if service is not None else 0
-        if not await self._config_gate.flush_now():
+        if not await self._config_gate.flush_now() and not self._publisher.config_blocked:
             # The handshake used to continue in silence here: it subscribed,
             # served commands and looked healthy while Sber had never
             # received the device list — and the registry, fed only by a
@@ -1977,11 +2007,6 @@ class SberBridge:
             )
             self._config_gate.request("initial config publish failed")
         await self._publish_states(force=True)
-
-    async def _subscribe_down_topics(self, client: aiomqtt.Client) -> None:
-        """Subscribe to Sber ``down/#`` and the global config topic."""
-        await client.subscribe(f"{self._down_topic}/#")
-        await client.subscribe(SBER_GLOBAL_CONFIG_TOPIC)
 
     @callback
     def refresh_repair_issues(self) -> None:

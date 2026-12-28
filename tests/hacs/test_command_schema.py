@@ -9,7 +9,8 @@ Sber could send.
 
 from __future__ import annotations
 
-from custom_components.sber_mqtt_bridge._generated import FEATURE_TYPES, FEATURE_USAGE_MODES
+from salute_c2c_spec._generated import FEATURE_TYPES, FEATURE_USAGE_MODES
+
 from custom_components.sber_mqtt_bridge.command_schema import WRITABLE_USAGE_MODES, build_command_schema
 from custom_components.sber_mqtt_bridge.devices.light import LightEntity
 from custom_components.sber_mqtt_bridge.devices.sensor_temp import SensorTempEntity

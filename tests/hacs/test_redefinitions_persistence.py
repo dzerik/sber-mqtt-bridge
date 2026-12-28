@@ -101,6 +101,7 @@ def test_load_restores_persisted_redefinitions():
     """A saved redefinition is re-applied to the entity on load."""
     hass = MagicMock()
     hass.data = {}
+    hass.is_running = False  # Loading registry state before post-start repair jobs.
     # Include light.saved in exposed list so it survives pruning
     entry = _make_entry(
         options={
@@ -162,6 +163,7 @@ def test_load_drops_redefinitions_for_no_longer_exposed_entities():
     """Stale redefinitions must not accumulate in options forever."""
     hass = MagicMock()
     hass.data = {}
+    hass.is_running = False  # Loading registry state before post-start repair jobs.
     entry = _make_entry(
         options={
             CONF_EXPOSED_ENTITIES: [],

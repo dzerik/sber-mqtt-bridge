@@ -17,10 +17,10 @@ from dataclasses import dataclass
 from typing import ClassVar, TypedDict
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from salute_c2c_spec._generated.category_features import CATEGORY_REFERENCE_FEATURES
+from salute_c2c_spec.sber_models import normalize_sber_value
 
-from .._generated.category_features import CATEGORY_REFERENCE_FEATURES
 from ..sber_constants import SERVICE_CALL_TYPE, SERVICE_TURN_OFF, SERVICE_TURN_ON
-from ..sber_models import normalize_sber_value
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -470,15 +470,11 @@ why ``test_link_roles_registry`` walks every class in
 def resolve_link_role_for(accepted_roles: Iterable[LinkableRole], domain: str, device_class: str) -> str:
     """Resolve the link role of an HA entity against a specific role set.
 
-    Shared helper for link-role matching, used by the global
-    :func:`resolve_link_role` and available to per-class validation
-    (matching an entity against a primary's ``LINKABLE_ROLES``) instead
-    of re-implementing the loop.  Not yet a hard single source of truth:
-    ``websocket_api/links.py::ws_auto_link_all`` still runs its own
-    ``LinkableRole.matches`` loop.  That is safe only because
-    ``ALL_LINKABLE_ROLES`` contains no two roles matching the same
-    ``(domain, device_class)`` pair — an invariant locked by
-    ``test_link_roles_registry.test_registry_has_no_ambiguous_matches``.
+    Both the global resolver and per-class validation use this matcher.
+    LinkIndex resolves each reading once against ``ALL_LINKABLE_ROLES``
+    and then checks which roles the primary accepts. This depends on
+    each ``(domain, device_class)`` pair matching at most one role, as
+    verified by ``test_link_roles_registry.test_registry_has_no_ambiguous_matches``.
 
     Args:
         accepted_roles: Roles to match against (e.g. a device class's
@@ -1600,6 +1596,10 @@ class BaseEntity(ABC):
             Dict with 'url' key containing the HA service call descriptor.
         """
         return cls._build_service_call(domain, SERVICE_TURN_ON if on else SERVICE_TURN_OFF, entity_id)
+
+    def command_features(self) -> set[str]:
+        """Return declared features backed by this device's command dispatch."""
+        return set(self.get_final_features_list()).intersection(self._cmd_handlers)
 
     def process_cmd(self, cmd_data: dict) -> list[CommandResult]:
         """Process a Sber command via the ``_cmd_handlers`` dispatch table.

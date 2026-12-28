@@ -7,8 +7,12 @@ import logging
 from collections.abc import Callable
 from typing import ClassVar
 
+from salute_c2c_spec.sber_models import make_bool_value, make_enum_value, make_integer_value, make_state
+from salute_mapper.errors import MappingError
+from salute_mapper.modes import HA_TO_SBER_HUMIDIFIER_MODE as HA_TO_SBER_HUMIDIFIER_MODE
+from salute_mapper.modes import FanModes
+
 from ..sber_constants import SberFeature, SberValueType
-from ..sber_models import make_bool_value, make_enum_value, make_integer_value, make_state
 from .base_entity import (
     ROLE_HUMIDITY,
     AttrSpec,
@@ -24,29 +28,6 @@ _LOGGER = logging.getLogger(__name__)
 
 HUMIDIFIER_CATEGORY = "hvac_humidifier"
 """Sber device category for humidifier entities."""
-
-# HA humidifier mode → Sber hvac_work_mode (lowercase, Sber-standard names)
-HA_TO_SBER_HUMIDIFIER_MODE: dict[str, str] = {
-    "auto": "auto",
-    "low": "low",
-    "mid": "medium",
-    "medium": "medium",
-    "normal": "medium",
-    "comfort": "medium",
-    "high": "high",
-    "silent": "quiet",
-    "sleep": "quiet",
-    "night": "quiet",
-    "eco": "quiet",
-    "strong": "turbo",
-    "boost": "turbo",
-}
-"""Map HA humidifier modes to Sber-standard enum values (case-insensitive lookup).
-
-Sber ``hvac_air_flow_power`` accepts only auto/low/medium/high/turbo/quiet —
-standard HA modes (``MODE_NORMAL``, ``MODE_ECO``, ``MODE_COMFORT``) map to the
-semantically closest value; unmapped device-specific modes are dropped
-(issue #44 audit — raw HA strings must not leak into Sber enums)."""
 
 
 def _min_humidity_parser(value: object) -> int:
@@ -186,7 +167,7 @@ class HumidifierEntity(BaseEntity):
             List of Sber feature strings supported by this entity.
         """
         features = [*super()._create_features_list(), "on_off", "humidity", "hvac_humidity_set"]
-        if self._mapped_air_flow_values():
+        if self._fan_profile().values:
             features.append("hvac_air_flow_power")
         if self._has_night_mode:
             features.append("hvac_night_mode")
@@ -208,22 +189,9 @@ class HumidifierEntity(BaseEntity):
         """
         return any(m.lower() in ("sleep", "night") for m in self.available_modes)
 
-    def _mapped_air_flow_values(self) -> list[str]:
-        """Return Sber enum values for available_modes with a known mapping.
-
-        Unmapped HA modes are dropped — device-specific strings must not
-        leak into Sber enum_values (issue #44 audit).
-
-        Returns:
-            De-duplicated list of mapped Sber air flow power values.
-        """
-        return list(
-            dict.fromkeys(
-                HA_TO_SBER_HUMIDIFIER_MODE[m.lower()]
-                for m in self.available_modes or []
-                if m.lower() in HA_TO_SBER_HUMIDIFIER_MODE
-            )
-        )
+    def _fan_profile(self) -> FanModes:
+        """Resolve the humidifier vocabulary separately from AC speeds."""
+        return FanModes.humidifier(tuple(self.available_modes or ()))
 
     def create_allowed_values_list(self) -> dict[str, dict]:
         """Build allowed values map for enum-based and integer-based features.
@@ -232,7 +200,7 @@ class HumidifierEntity(BaseEntity):
             Dict mapping feature key to its allowed values descriptor.
         """
         allowed: dict[str, dict] = {}
-        sber_modes = self._mapped_air_flow_values()
+        sber_modes = list(self._fan_profile().values)
         if sber_modes:
             allowed["hvac_air_flow_power"] = {
                 "type": "ENUM",
@@ -283,7 +251,7 @@ class HumidifierEntity(BaseEntity):
             target = clamp_to_bounds(float(self.target_humidity), self._humidity_set_bounds())
             states.append(make_state(SberFeature.HVAC_HUMIDITY_SET, make_integer_value(round(target))))
         if self.mode:
-            sber_mode = HA_TO_SBER_HUMIDIFIER_MODE.get(self.mode.lower())
+            sber_mode = self._fan_profile().read(self.mode)
             if sber_mode is not None:
                 states.append(make_state(SberFeature.HVAC_AIR_FLOW_POWER, make_enum_value(sber_mode)))
         if self._has_night_mode:
@@ -330,13 +298,12 @@ class HumidifierEntity(BaseEntity):
         sber_mode = value.get("enum_value")
         if sber_mode is None:
             return []
-        # Reverse map: find HA mode that maps to this Sber mode
-        ha_mode = sber_mode
-        for ha_m in self.available_modes:
-            if HA_TO_SBER_HUMIDIFIER_MODE.get(ha_m.lower(), ha_m.lower()) == sber_mode:
-                ha_mode = ha_m
-                break
-        return [self._build_service_call(self.get_entity_domain(), "set_mode", self.entity_id, {"mode": ha_mode})]
+        try:
+            service, field, option = self._fan_profile().action(sber_mode)
+        except MappingError:
+            # Previously configured devices can omit available_modes.
+            service, field, option = "set_mode", "mode", sber_mode
+        return [self._build_service_call(self.get_entity_domain(), service, self.entity_id, {field: option})]
 
     def _cmd_night_mode(self, value: dict) -> list[CommandResult]:
         """Handle ``hvac_night_mode``: switch between a night mode and a normal one."""

@@ -5,10 +5,9 @@ that omits a device the cloud already has makes it drop that device and
 re-register it as new on the next payload — losing the room the user assigned
 (issue #44).
 
-There is no way to *ask* the cloud what it holds: the protocol is one-way for
-device descriptors, and ``partner_meta`` — the vendor-specific field we write
-into — is never echoed back.  What the cloud does tell us is the device id
-list inside every ``down/status_request``.  Together with the ids of our own
+The MQTT status request carries device IDs, without the device descriptors
+or their ``partner_meta``. The partner REST API and Salute Gateway use separate
+contracts. This registry relies only on IDs from ``down/status_request``.  Together with the ids of our own
 successful publishes that is enough to maintain a reliable picture, which is
 what this registry stores.
 
@@ -41,6 +40,7 @@ from homeassistant.config_entries import ConfigEntry, UnknownEntry
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_EXPOSED_ENTITIES
+from .publication import active_entity_ids
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -190,7 +190,7 @@ class CloudDeviceRegistry:
         """
         to_persist = self._known
         if self._stopped:
-            still_exposed = set(self._entry.options.get(CONF_EXPOSED_ENTITIES) or ())
+            still_exposed = set(active_entity_ids(self._entry.options))
             to_persist = {eid for eid in to_persist if eid in still_exposed}
         new_options = {**self._entry.options, OPTIONS_KEY: sorted(to_persist)}
         try:

@@ -32,13 +32,13 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from importlib.resources import files
 from typing import Any
 
 import pytest
+from salute_c2c_spec._generated.reference_values import FEATURE_RANGES
+from salute_c2c_spec._generated.usage_modes import STATE_BEARING_FEATURES
 
-from custom_components.sber_mqtt_bridge._generated.reference_values import FEATURE_RANGES
-from custom_components.sber_mqtt_bridge._generated.usage_modes import STATE_BEARING_FEATURES
 from custom_components.sber_mqtt_bridge.sber_entity_map import CATEGORY_DOMAIN_MAP
 from custom_components.sber_mqtt_bridge.schema_validator import (
     _CATEGORY_RANGE_SANCTIONED,
@@ -50,7 +50,7 @@ from custom_components.sber_mqtt_bridge.schema_validator import (
     validate_publish,
 )
 
-SPEC_PATH = Path(__file__).parent / "__snapshots__" / "sber_full_spec.json"
+SPEC_PATH = files("salute_c2c_spec").joinpath("sber_full_spec.json")
 """Снапшот документации Sber — источник обоих эталонных корпусов."""
 
 NEW_ISSUE_KINDS: frozenset[str] = frozenset(
@@ -238,15 +238,13 @@ class TestSberOwnExamplesStaySilent:
 
     @pytest.mark.parametrize("function", sorted(FUNCTIONS))
     def test_every_function_state_example_is_well_formed(self, function: str) -> None:
-        """Каждый из 96 примеров состояния проходит проверку формы значения.
+        """Для всех 96 примеров проверяем форму значения и известные противоречия.
 
         Что сломается у пользователя, если тест упадёт: значит наше
         представление о конверте ``value`` разошлось с документацией —
         либо проверка стала строже, чем Sber, либо Sber поменял форму, и
         тогда мост публикует значения, которых облако уже не понимает.
         """
-        if function in FLOAT_QUOTED_IN_DOC_EXAMPLE:
-            pytest.skip(f"{function}: пример противоречит структурной странице /value")
         example = (FUNCTIONS.get(function) or {}).get("state_example")
         if not isinstance(example, dict) or "value" not in example:
             pytest.skip(f"в снапшоте нет примера состояния для функции {function}")
@@ -256,6 +254,14 @@ class TestSberOwnExamplesStaySilent:
             states=[example],
         )
         found = _new_kind_issues(issues)
+        if function in FLOAT_QUOTED_IN_DOC_EXAMPLE:
+            assert example["value"]["float_value"] == "0.205"
+            assert [(i.type, i.path, i.details.get("expected")) for i in found] == [
+                ("value_shape", ("states", 0, "value", "float_value"), "number")
+            ]
+            numeric = {**example, "value": {**example["value"], "float_value": 0.205}}
+            assert validate_publish(entity_id="probe.function", category=None, states=[numeric]) == []
+            return
         assert found == [], [f"{i.type}: {i.description}" for i in found]
 
     def test_only_known_examples_contradict_the_docs(self) -> None:

@@ -9,8 +9,9 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
+from salute_c2c_spec.sber_models import make_bool_value, make_state
+
 from ..sber_constants import SberFeature
-from ..sber_models import make_bool_value, make_state
 from .base_entity import ROLE_INCOMING_CALL, CommandResult
 from .on_off_entity import OnOffEntity
 

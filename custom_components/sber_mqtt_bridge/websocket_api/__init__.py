@@ -51,6 +51,7 @@ from .entities import (
     ws_add_entities,
     ws_clear_all,
     ws_remove_entities,
+    ws_set_publication,
     ws_set_type_override,
     ws_update_entity_options,
     ws_update_gate_options,
@@ -72,6 +73,7 @@ from .settings import (
     ws_update_settings,
 )
 from .status import (
+    ws_capabilities,
     ws_device_detail,
     ws_get_devices,
     ws_get_status,
@@ -95,6 +97,7 @@ __all__ = [
     "ws_add_ha_device",
     "ws_add_selection",
     "ws_auto_link_all",
+    "ws_capabilities",
     "ws_clear_all",
     "ws_clear_message_log",
     "ws_clear_state_diffs",
@@ -133,6 +136,7 @@ __all__ = [
     "ws_send_raw_config",
     "ws_send_raw_state",
     "ws_set_entity_links",
+    "ws_set_publication",
     "ws_set_type_override",
     "ws_subscribe_messages",
     "ws_subscribe_state_diffs",
@@ -150,6 +154,7 @@ __all__ = [
 _COMMANDS = (
     # Status / device listing
     ws_get_devices,
+    ws_capabilities,
     ws_get_status,
     ws_republish,
     ws_related_sensors,
@@ -166,6 +171,7 @@ _COMMANDS = (
     # Entity management (raw / fallback)
     ws_add_entities,
     ws_remove_entities,
+    ws_set_publication,
     ws_set_type_override,
     ws_update_entity_options,
     ws_update_gate_options,

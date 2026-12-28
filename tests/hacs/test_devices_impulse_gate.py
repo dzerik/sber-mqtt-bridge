@@ -25,6 +25,7 @@ import logging
 import time
 
 import pytest
+from salute_c2c_spec.sber_models import missing_obligatory_features
 
 from custom_components.sber_mqtt_bridge.devices.base_entity import (
     ALL_LINKABLE_ROLES,
@@ -38,7 +39,6 @@ from custom_components.sber_mqtt_bridge.devices.gate import (
     ImpulseGateEntity,
     make_gate_entity,
 )
-from custom_components.sber_mqtt_bridge.sber_models import missing_obligatory_features
 from custom_components.sber_mqtt_bridge.schema_validator import validate_publish
 
 GATE_LOGGER = "custom_components.sber_mqtt_bridge.devices.gate"

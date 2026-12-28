@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from custom_components.sber_mqtt_bridge.sber_models import validate_device
+from salute_c2c_spec.sber_models import validate_device
 
 
 def _tv_device(source_values: list[str]) -> dict:

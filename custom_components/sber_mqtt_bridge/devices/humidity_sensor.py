@@ -5,8 +5,9 @@ from __future__ import annotations
 import contextlib
 import logging
 
+from salute_c2c_spec.sber_models import make_integer_value, make_state
+
 from ..sber_constants import SberFeature
-from ..sber_models import make_integer_value, make_state
 from .base_entity import ROLE_TEMPERATURE, SENSOR_LINK_ROLES
 from .simple_sensor import SimpleReadOnlySensor
 

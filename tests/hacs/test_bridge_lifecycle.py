@@ -264,6 +264,7 @@ async def test_connect_handshake_subscribes_then_publishes_config_before_states(
 
 async def test_initial_publish_waits_for_ha_started(hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch) -> None:
     """When HA is still starting, nothing is published until STARTED fires."""
+    er.async_get(hass).async_get_or_create("switch", "test", "lamp-uid", suggested_object_id="lamp")
     hass.states.async_set("switch.lamp", "on")
     entry = _make_entry(hass, options={"exposed_entities": ["switch.lamp"]})
     fake = FakeMqttClient()
@@ -301,6 +302,7 @@ async def test_sber_replies_to_initial_config_publish_are_handled(
     the error vanished and the acknowledgement never reached the reconnect
     guard, which stayed armed until its timeout.
     """
+    er.async_get(hass).async_get_or_create("switch", "test", "lamp-uid", suggested_object_id="lamp")
     hass.states.async_set("switch.lamp", "on")
     entry = _make_entry(hass, options={"exposed_entities": ["switch.lamp"]})
     fake = FakeMqttClient()
@@ -390,6 +392,7 @@ async def test_disconnect_resets_state_cancels_audit_and_schedules_reconnect(
     hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Transport error → is_connected False, audit timer dead, backoff armed."""
+    er.async_get(hass).async_get_or_create("switch", "test", "lamp-uid", suggested_object_id="lamp")
     hass.states.async_set("switch.lamp", "on")
     entry = _make_entry(
         hass,
@@ -425,6 +428,7 @@ async def test_disconnect_resets_state_cancels_audit_and_schedules_reconnect(
 
 async def test_reconnect_after_error_republishes_config(hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch) -> None:
     """After a transport error the loop reconnects and redoes the handshake."""
+    er.async_get(hass).async_get_or_create("switch", "test", "lamp-uid", suggested_object_id="lamp")
     hass.states.async_set("switch.lamp", "on")
     entry = _make_entry(
         hass,

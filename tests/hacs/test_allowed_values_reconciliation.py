@@ -41,7 +41,7 @@ class TestRemovedFeaturesDropAllowedValues(unittest.TestCase):
 
     def test_descriptor_survives_validation_after_removal(self):
         """The reconciled descriptor passes the device validator."""
-        from custom_components.sber_mqtt_bridge.sber_models import validate_device
+        from salute_c2c_spec.sber_models import validate_device
 
         entity = ClimateEntity(CLIMATE_DATA)
         entity.fill_by_ha_state(

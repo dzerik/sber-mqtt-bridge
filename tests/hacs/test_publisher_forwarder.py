@@ -390,7 +390,7 @@ class TestPublishGuards:
         assert bridge._mqtt_service.publish.await_count == 0
 
     async def test_config_records_entities_excluded_by_validation(self) -> None:
-        """Broken devices are dropped from config and surfaced in stats."""
+        """A broken description blocks the entire snapshot and is reported in stats."""
         bridge = _make_bridge()
         broken = _add_relay(bridge, "switch.broken", "on")
         _add_relay(bridge, "switch.lamp", "on")
@@ -399,10 +399,8 @@ class TestPublishGuards:
         await bridge._publish_config()
 
         assert bridge._stats.validation_failures == ["switch.broken"]
-        payload = json.loads(bridge._mqtt_service.publish.await_args.args[1])
-        ids = {device["id"] for device in payload["devices"]}
-        assert "switch.broken" not in ids
-        assert "switch.lamp" in ids
+        bridge._mqtt_service.publish.assert_not_awaited()
+        assert bridge._publisher.config_blocked
 
 
 # ---------------------------------------------------------------------------

@@ -1,8 +1,9 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
-    branches: [main, develop]
+    branches: [main, beta, develop]
   pull_request:
   # Nightly drift catcher — picks up breakage from new HA releases,
   # plugin updates and OS-image rolls without waiting for a PR.
@@ -19,7 +20,7 @@ permissions:
   contents: read
 
 env:
-  UV_VERSION: "0.7.9"
+  UV_VERSION: "0.14.0"
   UV_SYSTEM_PYTHON: 1
 
 jobs:
@@ -45,30 +46,6 @@ jobs:
           ruff check tests/ --select E4,E7,E9,F,ASYNC,PT018
       - name: Ruff format check
         run: ruff format --check custom_components/
-      - name: Codegen drift check
-        run: python tools/codegen.py --check
-
-  wizard:
-    name: Wizard (Chromium)
-    # Playwright 1.58 has no Chromium build for Ubuntu 26.04.
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-      - name: Install browser test dependencies
-        run: |
-          uv pip install --constraint=.github/workflows/constraints.txt pytest playwright
-          python -m playwright install --with-deps chromium
-      - name: Test channel selection
-        run: python -m pytest -q tests/browser/
 
   test:
     name: Test (HA ${{ matrix.ha }})
@@ -110,9 +87,9 @@ jobs:
           # loader scans sys.path — which broke every full-HA test as soon as
           # the config_flow suite started running in CI.
           uv pip install --constraint=.github/workflows/constraints.txt \
-            aiomqtt pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout \
+            -r pyproject.toml pytest pytest-asyncio pytest-cov pytest-xdist pytest-timeout \
             "pytest-homeassistant-custom-component==${{ matrix.plugin }}" \
-            "homeassistant==${{ matrix.ha }}" syrupy pydantic ruff
+            "homeassistant==${{ matrix.ha }}" syrupy ruff
       - name: Install hass_frontend (required by config_flow tests)
         # The config_flow tests set up HA's `frontend` component, which
         # imports the `hass_frontend` module. It is NOT a transitive
@@ -152,12 +129,11 @@ jobs:
   required-tests:
     # Preserve the protected branch's required status name across matrix changes.
     name: Test (Python 3.14)
-    needs: [test, wizard]
+    needs: [test]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require both HA versions and the browser suite
+      - name: Require both HA versions
         env:
           HA_RESULT: ${{ needs.test.result }}
-          BROWSER_RESULT: ${{ needs.wizard.result }}
-        run: test "$HA_RESULT" = success && test "$BROWSER_RESULT" = success
+        run: test "$HA_RESULT" = success

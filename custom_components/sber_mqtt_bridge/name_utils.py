@@ -1,6 +1,6 @@
 """Name/id normalization helpers for Sber device descriptors.
 
-Python equivalents of the frontend helpers in ``www/utils.js``
+Python equivalents of the frontend helpers in ``ha-sberstack-ui: www/gate/utils.js``
 (``slugify`` + ``isValidSalutName``).  Exposed so that:
 
 * ``SberDevice`` pydantic validators can WARN on suspicious names
@@ -59,7 +59,7 @@ _CYRILLIC_TO_LATIN: dict[str, str] = {
     "ю": "yu",
     "я": "ya",
 }
-"""Lowercase Cyrillic → Latin mapping.  Mirrors ``www/utils.js`` so
+"""Lowercase Cyrillic → Latin mapping.  Mirrors ``ha-sberstack-ui: www/gate/utils.js`` so
 that frontend-generated slugs and backend-generated slugs match."""
 
 _SLUG_NON_ALNUM = re.compile(r"[^a-z0-9]")

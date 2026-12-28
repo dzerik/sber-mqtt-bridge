@@ -30,10 +30,10 @@ import types
 from unittest.mock import MagicMock, patch
 
 import pytest
-
-from custom_components.sber_mqtt_bridge._generated.category_features import (
+from salute_c2c_spec._generated.category_features import (
     CATEGORY_REFERENCE_FEATURES,
 )
+
 from custom_components.sber_mqtt_bridge.device_grouper import EntityRole, HaDeviceGrouper
 from custom_components.sber_mqtt_bridge.devices import base_entity as base_entity_mod
 from custom_components.sber_mqtt_bridge.devices.base_entity import (

@@ -21,8 +21,9 @@ from __future__ import annotations
 import contextlib
 import logging
 
+from salute_c2c_spec.sber_models import make_bool_value, make_enum_value, make_integer_value, make_state
+
 from ..sber_constants import SberFeature
-from ..sber_models import make_bool_value, make_enum_value, make_integer_value, make_state
 from .base_entity import AttrSpec, _safe_int_parser
 from .utils.signal import rssi_to_signal_strength
 
