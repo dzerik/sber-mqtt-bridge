@@ -106,6 +106,8 @@ def inspect_server_certificate(host: str, port: int, timeout: float = 10.0) -> S
     require an explicit user action before pinning it.
     """
     context = ssl.create_default_context()
+    minimum = context.minimum_version
+    context.minimum_version = ssl.TLSVersion.TLSv1_2 if minimum < ssl.TLSVersion.TLSv1_2 else minimum
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     with (
