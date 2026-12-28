@@ -1,8 +1,9 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
-    branches: [main, develop]
+    branches: [main, beta, develop]
   pull_request:
   # Nightly drift catcher — picks up breakage from new HA releases,
   # plugin updates and OS-image rolls without waiting for a PR.

@@ -1,9 +1,9 @@
 # Sber Smart Home ⟷ Home Assistant MQTT Bridge
 
-> [!WARNING]
-> **Бета после большого рефакторинга.** Мы перевели интеграции на общие библиотеки. Возможны «феерические» ошибки 🙂
+> [!IMPORTANT]
+> **Кандидат в стабильный выпуск.** Мастер экспорта, правила и диагностика переехали в SberStack UI. Повторно настраивать MQTT и добавлять устройства не нужно. Исправили работу домофонов и передачу температуры.
 >
-> Перед обновлением сделайте резервную копию Home Assistant. Если что-то пошло не так, [создайте issue](https://github.com/dzerik/sber-mqtt-bridge/issues/new). Укажите версии HA и интеграции, шаги для воспроизведения и фрагмент лога без личных данных и токенов.
+> Перед обновлением сделайте полную резервную копию Home Assistant. Обновите используемые интеграции вместе и перезапустите HA. [Как перенести настройки, профиль и карточки](https://github.com/dzerik/ha-sberstack-ui/blob/v1.10.0b9/docs/migration.md).
 
 [![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz)
 [![GitHub Release](https://img.shields.io/github/v/release/dzerik/sber-mqtt-bridge)](https://github.com/dzerik/sber-mqtt-bridge/releases)
