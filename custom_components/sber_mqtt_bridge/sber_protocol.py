@@ -19,7 +19,7 @@ from .name_utils import warn_if_suspicious_id, warn_if_suspicious_name
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSION = "2.1.0rc1"
+VERSION = "2.1.0rc2"
 """Protocol version string included in the hub device descriptor."""
 
 
