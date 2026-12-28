@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0b26] - 2026-12-28
+
+### Added
+
+- Если SberStack UI недоступен, Home Assistant показывает одно общее уведомление о недоступных настройках и диагностике. После подключения панели предупреждение исчезает.
+
 ## [2.1.0b25] - 2026-12-28
 
 ### Fixed

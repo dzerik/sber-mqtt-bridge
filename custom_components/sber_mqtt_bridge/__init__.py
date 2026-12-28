@@ -21,6 +21,7 @@ from .custom_capabilities import YAML_CONFIG_KEY, YAML_CONFIG_SCHEMA, parse_yaml
 from .mqtt_errors import is_auth_failure
 from .repairs import async_delete_all_issues
 from .sber_bridge import SETUP_CONNECT_TIMEOUT, SberBridge
+from .sberstack_notice import async_watch_sberstack_ui
 from .websocket_api import async_setup_websocket_api
 
 _LOGGER = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     hass.data.setdefault(DOMAIN, {})
     # Discovery remains available when the entry is unloaded or awaiting reauth.
     async_setup_websocket_api(hass)
+    async_watch_sberstack_ui(hass, DOMAIN)
 
     if DOMAIN in config:
         yaml_config = parse_yaml_config(config[DOMAIN])

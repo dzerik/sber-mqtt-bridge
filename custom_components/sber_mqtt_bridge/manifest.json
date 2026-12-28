@@ -18,5 +18,5 @@
     "salute-mqtt-client==0.3.8"
   ],
   "single_config_entry": true,
-  "version": "2.1.0b25"
+  "version": "2.1.0b26"
 }
