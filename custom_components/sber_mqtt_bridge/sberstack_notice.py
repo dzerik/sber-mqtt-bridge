@@ -75,9 +75,12 @@ def async_watch_sberstack_ui(hass: HomeAssistant, domain: str) -> None:
             if reason is None:
                 persistent_notification.async_dismiss(hass, _NOTICE_ID)
                 return
+            guidance = translations[prefix + reason].format(
+                install_url="https://github.com/dzerik/ha-sberstack-ui#readme"
+            )
             persistent_notification.async_create(
                 hass,
-                f"{translations[prefix + 'limits']}\n\n{translations[prefix + reason]}",
+                f"{translations[prefix + 'limits']}\n\n{guidance}",
                 title=translations[prefix + "title"],
                 notification_id=_NOTICE_ID,
             )

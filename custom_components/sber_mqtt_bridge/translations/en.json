@@ -2,7 +2,7 @@
   "common": {
     "sberstack_ui_title": "SberStack UI is unavailable",
     "sberstack_ui_limits": "Without SberStack UI, configuration and diagnostics are limited. Some features are available only in the panel. Existing devices can still be used.",
-    "sberstack_ui_install": "[Install SberStack UI](https://github.com/dzerik/ha-sberstack-ui#readme), restart Home Assistant, then add SberStack UI under [Devices & services](/config/integrations).",
+    "sberstack_ui_install": "[Install SberStack UI]({install_url}), restart Home Assistant, then add SberStack UI under [Devices & services](/config/integrations).",
     "sberstack_ui_setup": "SberStack UI is installed. Add it under [Devices & services](/config/integrations).",
     "sberstack_ui_enable": "Enable SberStack UI under [Devices & services](/config/integrations).",
     "sberstack_ui_check": "SberStack UI did not load. Check its status under [Devices & services](/config/integrations) and review the [logs](/config/logs)."
