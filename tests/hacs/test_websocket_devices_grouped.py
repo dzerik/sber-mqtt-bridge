@@ -556,6 +556,33 @@ class TestAddHaDevice:
         assert connection.send_error.call_args[0][1] == "primary_category_mismatch"
 
     @pytest.mark.asyncio
+    async def test_add_button_as_intercom(self, hass, connection):
+        """A door release button must be selectable without an intermediate override."""
+        entry = _make_entry()
+        primary = _make_entity("button.door", device_id="dev1", original_name="Door")
+        with (
+            patch(f"{_MODULE}.get_config_entry", return_value=entry),
+            patch("homeassistant.helpers.entity_registry.async_get") as registry,
+            patch(f"{_MODULE}.get_bridge"),
+        ):
+            registry.return_value.async_get.return_value = primary
+            await dispatch(
+                ws_add_ha_device,
+                hass,
+                connection,
+                {
+                    "id": 26,
+                    "device_id": "dev1",
+                    "primary_entity_id": "button.door",
+                    "category": "intercom",
+                },
+            )
+        connection.send_error.assert_not_called()
+        result = connection.send_result.call_args[0][1]
+        assert result["success"] is True
+        assert result["primary_entity_id"] == "button.door"
+
+    @pytest.mark.asyncio
     async def test_happy_path_atomic_update(self, hass, connection):
         """Successful add must patch options and hot-apply them (no full reload)."""
         entry = _make_entry()

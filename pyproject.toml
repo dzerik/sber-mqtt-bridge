@@ -1,6 +1,6 @@
 [project]
 name = "sber-mqtt-bridge"
-version = "2.1.0b24"
+version = "2.1.0b25"
 description = "Sber Smart Home MQTT Bridge for Home Assistant"
 requires-python = ">=3.13"
 license = "MIT"
@@ -8,7 +8,7 @@ dependencies = [
     "aiomqtt>=2.0,<3.0",
     "pydantic>=2.0,<3.0",
     "salute-c2c-spec==0.2.5",
-    "salute-mapper==1.4.2",
+    "salute-mapper==1.5.0",
     "salute-mqtt-client==0.3.8",
 ]
 

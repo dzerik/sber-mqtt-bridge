@@ -245,15 +245,18 @@ class TestCategoryPromotion:
         assert result == ["relay", "intercom", "gate", "kettle"]
         assert result[0] == "relay"
 
-    @pytest.mark.parametrize("domain", ["button", "script"])
-    def test_button_and_script_offer_relay_then_gate(self, domain):
+    @pytest.mark.parametrize(
+        ("domain", "expected"),
+        [("button", ["relay", "intercom", "gate"]), ("script", ["relay", "gate"])],
+    )
+    def test_impulse_categories_keep_relay_first(self, domain, expected):
         """Кнопка и скрипт — легальные источники импульса, но тоже не автодетектом.
 
         Падение = мастер не покажет button/script в категории «ворота»
         (пользователь не сможет добавить ворота на кнопке) либо, наоборот,
         все скрипты станут воротами.
         """
-        assert categories_for_domain(domain, None) == ["relay", "gate"]
+        assert categories_for_domain(domain, None) == expected
 
     def test_cover_without_device_class_is_curtain_only(self):
         """Голый cover обязан остаться шторой — gate туда не лезет.

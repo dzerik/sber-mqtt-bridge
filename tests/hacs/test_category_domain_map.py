@@ -204,7 +204,7 @@ class TestSensorAirRoutingDetails:
     """
 
     @pytest.mark.parametrize(
-        "device_class,expected_first",
+        ("device_class", "expected_first"),
         [
             ("carbon_dioxide", "sensor_air"),
             ("pm1", "sensor_air"),
@@ -313,9 +313,10 @@ class TestCategorySpecMultiDomainCategories:
     ``relay``) — their routing must respect every domain equally.
     """
 
-    def test_intercom_matches_both_lock_and_switch(self):
+    def test_intercom_matches_lock_switch_and_button(self):
         spec = CATEGORY_DOMAIN_MAP["intercom"]
         assert spec.matches("lock", None)
+        assert spec.matches("button", None)
         assert spec.matches("switch", None)
         assert not spec.matches("light", None)
 

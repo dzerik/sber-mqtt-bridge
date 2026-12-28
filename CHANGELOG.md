@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0b25] - 2026-12-28
+
+### Fixed
+
+- Мастер позволяет выбрать кнопку HA для открытия домофона (#105). Обновлена зависимость `salute-mapper` до 1.5.0.
+
 ## [2.1.0b24] - 2026-12-27
 
 ### Added
